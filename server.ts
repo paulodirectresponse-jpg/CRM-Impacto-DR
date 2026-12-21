@@ -161,6 +161,12 @@ async function startServer() {
   }) {
     const lead = store.getLeadById(input.leadId);
     if (!lead) throw new Error("Lead não encontrado.");
+    if (input.externalParticipantId) {
+      const existingLink = await findConversationByExternalParticipantId(input.channel, input.externalParticipantId);
+      if (existingLink && existingLink.leadId !== lead.id) {
+        throw new Error("Este remetente já está vinculado a outro lead do CRM.");
+      }
+    }
     const conversation = await ensureConversation({
       leadId: lead.id,
       channel: input.channel,
