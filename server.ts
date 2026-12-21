@@ -300,7 +300,15 @@ async function startServer() {
     try {
       const workerId = typeof req.body?.workerId === "string" ? req.body.workerId.trim() : "";
       if (!workerId) return res.status(400).json({ error: "Identificador do worker obrigatório.", code: "VALIDATION_ERROR" });
-      const jobs = await claimDueOutboundJobs({ workerId, limit: Number(req.body?.limit) || 10 });
+      const channel = req.body?.channel;
+      if (channel !== undefined && !isMessageChannel(channel)) {
+        return res.status(400).json({ error: "Canal inválido.", code: "VALIDATION_ERROR" });
+      }
+      const jobs = await claimDueOutboundJobs({
+        workerId,
+        channel: channel as MessageChannel | undefined,
+        limit: Number(req.body?.limit) || 10,
+      });
       const claimedJobs: ClaimedOutboundJob[] = jobs.map((job) => {
         const lead = store.getLeadById(job.leadId);
         return {
