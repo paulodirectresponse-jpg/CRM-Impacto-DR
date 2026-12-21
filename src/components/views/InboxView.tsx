@@ -475,7 +475,7 @@ export const InboxView: React.FC = () => {
 
               <form onSubmit={sendReply} className="border-t border-slate-200 bg-white p-3 sm:p-4">
                 {aiSuggestion && (
-                  <div className={aiSuggestion.action === "draft" ? "mb-3 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs text-indigo-950" : "mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950"}>
+                  <div className={aiSuggestion.action === "draft" || aiSuggestion.action === "auto_reply" ? "mb-3 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs text-indigo-950" : "mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950"}>
                     <div className="font-bold">
                       {aiSuggestion.action === "draft" || aiSuggestion.action === "auto_reply"
                         ? "Sugestão de resposta · revise antes de enviar"
