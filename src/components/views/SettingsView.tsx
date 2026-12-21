@@ -57,6 +57,7 @@ export const SettingsView: React.FC = () => {
 
   // AI Settings
   const [aiEnabled, setAiEnabled] = useState(settings?.aiEnabled ?? true);
+  const [aiAutoReplyEnabled, setAiAutoReplyEnabled] = useState(settings?.aiAutoReplyEnabled ?? false);
   const [geminiModel, setGeminiModel] = useState(settings?.geminiModel || "gpt-5.6-luna");
   const [minSample, setMinSample] = useState(settings?.minSampleForAiAnalysis || 5);
   const [isSavingAi, setIsSavingAi] = useState(false);
@@ -254,6 +255,7 @@ export const SettingsView: React.FC = () => {
       setAdSpendTotal(settings.adSpendTotal ?? 0);
       setAvgTicket(settings.averageContractValue ?? 0);
       setAiEnabled(settings.aiEnabled ?? true);
+      setAiAutoReplyEnabled(settings.aiAutoReplyEnabled ?? false);
       setGeminiModel(settings.geminiModel || "gpt-5.6-luna");
       setMinSample(settings.minSampleForAiAnalysis || 5);
       if (settings.authorizedEmails && settings.authorizedEmails.length > 0) {
@@ -293,6 +295,7 @@ export const SettingsView: React.FC = () => {
     try {
       await api.updateSettings({
         aiEnabled,
+        aiAutoReplyEnabled: aiEnabled && aiAutoReplyEnabled,
         geminiModel,
         minSampleForAiAnalysis: minSample,
       });
@@ -628,12 +631,36 @@ export const SettingsView: React.FC = () => {
             </div>
 
             <button
-              onClick={() => setAiEnabled(!aiEnabled)}
+              onClick={() => {
+                const nextEnabled = !aiEnabled;
+                setAiEnabled(nextEnabled);
+                if (!nextEnabled) setAiAutoReplyEnabled(false);
+              }}
               className={`text-xs px-3.5 py-1.5 rounded-full font-bold transition-all cursor-pointer ${
                 aiEnabled ? "bg-emerald-600 text-white shadow-xs" : "bg-slate-200 text-slate-700"
               }`}
             >
               {aiEnabled ? "✓ IA Ativa" : "IA Desativada"}
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-bold text-amber-950">Responder automaticamente em casos simples</p>
+              <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-amber-900/80">
+                Quando ativado, respostas curtas de interesse podem entrar automaticamente na fila. Preço, negociação, prazo, pagamento, reclamação e pedido de prévia sem link ficam marcados para sua revisão. Exige worker de mensagens ativo.
+              </p>
+              {!aiEnabled && <p className="mt-1 text-[11px] font-semibold text-rose-700">Ative a IA para habilitar esta opção.</p>}
+            </div>
+            <button
+              type="button"
+              onClick={() => setAiAutoReplyEnabled((enabled) => !enabled)}
+              disabled={!aiEnabled}
+              className={aiAutoReplyEnabled && aiEnabled
+                ? "shrink-0 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white"
+                : "shrink-0 rounded-full bg-slate-200 px-3.5 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-50"}
+            >
+              {aiAutoReplyEnabled && aiEnabled ? "Automático ativo" : "Automático desligado"}
             </button>
           </div>
 
