@@ -478,7 +478,7 @@ Retorne estritamente um JSON com:
 
 /**
  * Draft a concise, context-aware answer for an incoming CRM conversation.
- * This function never sends the reply; the CRM user must confirm it in the Inbox.
+ * Sending remains a separate policy decision: only explicitly enabled, low-risk outcomes may be queued automatically.
  */
 export interface InboxAiReplySuggestion {
   category: "interest" | "preview_request" | "price" | "objection" | "meeting" | "not_interested" | "complaint" | "other";
