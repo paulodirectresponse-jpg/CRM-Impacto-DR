@@ -20,9 +20,10 @@ import {
   markConversationRead,
   markUnmatchedInboundLinked,
   recordUnmatchedInbound,
+  setConversationAiOutcome,
   updateChannelConnection,
 } from "./server/messagingStore";
-import type { ClaimedOutboundJob, ConversationStatus, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "./src/messaging/types";
+import type { ClaimedOutboundJob, Conversation, ConversationMessage, ConversationStatus, InboxAiAction, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "./src/messaging/types";
 import { resolveUploadPostParticipant } from "./server/uploadPostMessaging";
 import { createServer as createViteServer } from "vite";
 import { store } from "./server/store";
@@ -150,6 +151,95 @@ async function startServer() {
   const isOutboundJobKind = (value: unknown): value is OutboundJobKind =>
     value === "initial" || value === "follow_up_24h" || value === "follow_up_48h" || value === "reply";
 
+  async function processAiReplyForInbound(
+    conversation: Conversation,
+    inboundMessage: ConversationMessage,
+  ): Promise<{ action: InboxAiAction; queued: boolean } | null> {
+    const settings = store.getSettings();
+    if (!settings.aiEnabled || !settings.aiAutoReplyEnabled) return null;
+
+    const currentConversation = await getConversation(conversation.id);
+    if (currentConversation?.aiLastProcessedInboundMessageId === inboundMessage.id) {
+      return { action: currentConversation.aiLastAction || "no_reply", queued: false };
+    }
+
+    const messages = await listMessages(conversation.id, 60);
+    const latest = messages[messages.length - 1];
+    if (!latest || latest.id !== inboundMessage.id || latest.direction !== "inbound") return null;
+    const lead = store.getLeadById(conversation.leadId);
+    if (!lead) return null;
+
+    const generated = await generateInboxReplySuggestion({
+      lead: {
+        companyName: lead.companyName || lead.temporaryLabel || undefined,
+        websiteUrl: lead.websiteUrl,
+        instagramUsernameNormalized: lead.instagramUsernameNormalized,
+      },
+      messages: messages.slice(-30).map((message) => ({
+        direction: message.direction,
+        text: message.text.slice(0, 5000),
+      })),
+    }, process.env.OPENAI_MODEL || "gpt-5.6-luna");
+    if (!generated.success || !generated.suggestion) return null;
+
+    const suggestion = generated.suggestion;
+    const requiresHumanPattern = /(price|pricing|cost|budget|quote|pre[cç]o|valor|quanto|or[cç]amento|pagamento|payment|pix|contract|contrato|scope|escopo|deadline|prazo|delivery|entrega|revision|revis[aã]o|meeting|reuni[aã]o|call|calendar|preview|pr[eé]via|link|file|arquivo|demo|sample|amostra|show|mostrar|send|enviar|mandar|discount|desconto|refund|reembolso|complaint|reclama|stop|parar|unsubscribe|cancel|not interested|n[aã]o quero|no thanks)/i
+      .test(inboundMessage.text);
+    const canAutoReply = suggestion.action === "auto_reply" &&
+      suggestion.category === "interest" &&
+      !requiresHumanPattern;
+    let action: InboxAiAction = suggestion.action;
+    let reason = suggestion.reason;
+
+    if (suggestion.action === "auto_reply" && !canAutoReply) {
+      action = "handoff";
+      reason = "A mensagem precisa de uma revisão comercial antes de qualquer resposta automática.";
+    }
+
+    if (canAutoReply) {
+      const queued = await enqueueOutbound({
+        conversationId: conversation.id,
+        kind: "reply",
+        text: suggestion.replyText,
+        idempotencyKey: "ai-inbound-reply:" + inboundMessage.id,
+        actor: "ai",
+      });
+      const firstHandling = await setConversationAiOutcome({
+        conversationId: conversation.id,
+        inboundMessageId: inboundMessage.id,
+        action: "auto_reply",
+        reason: suggestion.reason,
+      });
+      if (firstHandling && !queued.duplicate) {
+        await store.logActivity({
+          leadId: conversation.leadId,
+          type: "note_added",
+          title: "Resposta simples da IA colocada na fila",
+          description: "A IA classificou a resposta como interesse simples e colocou um texto curto na fila de envio. Texto: " + suggestion.replyText,
+          performedBy: "IA de Atendimento",
+        });
+      }
+      return { action: "auto_reply", queued: !queued.duplicate };
+    }
+
+    const firstHandling = await setConversationAiOutcome({
+      conversationId: conversation.id,
+      inboundMessageId: inboundMessage.id,
+      action,
+      reason,
+    });
+    if (firstHandling && action !== "no_reply") {
+      await store.logActivity({
+        leadId: conversation.leadId,
+        type: "note_added",
+        title: "Resposta encaminhada para revisão humana",
+        description: reason,
+        performedBy: "IA de Atendimento",
+      });
+    }
+    return { action, queued: false };
+  }
+
   async function processInboundMessage(input: {
     leadId: string;
     channel: MessageChannel;
@@ -208,7 +298,14 @@ async function startServer() {
       });
     }
 
-    return { ...result, cancelledFollowUps, conversationId: conversation.id };
+    let aiHandling: { action: InboxAiAction; queued: boolean } | null = null;
+    try {
+      aiHandling = await processAiReplyForInbound(conversation, result.message);
+    } catch (aiError: any) {
+      console.error("[Inbox AI] Falha ao tratar mensagem recebida:", aiError?.message || aiError);
+    }
+
+    return { ...result, cancelledFollowUps, conversationId: conversation.id, aiHandling };
   }
 
   function normalizeIdentity(value?: string): string {
