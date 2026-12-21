@@ -265,7 +265,7 @@ export const InboxView: React.FC = () => {
                   <span className="shrink-0 text-[11px] text-slate-400">{displayDate(item.lastMessageAt || item.updatedAt)}</span>
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2 pl-6">
-                  <span className="truncate text-xs text-slate-500">{item.status === "needs_human" ? "Precisa da sua atenção" : item.status === "waiting_reply" ? "Aguardando resposta" : "Conversa ativa"}</span>
+                  <span className="truncate text-xs text-slate-500">{item.lastMessagePreview || (item.status === "needs_human" ? "Precisa da sua atenção" : item.status === "waiting_reply" ? "Aguardando resposta" : "Conversa ativa")}</span>
                   {item.unreadCount > 0 && <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">{item.unreadCount}</span>}
                 </div>
               </button>
