@@ -12,7 +12,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test": "vitest",
-    "test:run": "vitest run"
+    "test:run": "vitest run",
+    "messaging:worker": "tsx worker/messagingWorker.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",
@@ -26,7 +27,8 @@
     "openai": "^7.8.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
-    "vite": "^6.2.3"
+    "vite": "^6.2.3",
+    "playwright": "1.66.1"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
