@@ -4,6 +4,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   appendMessage,
   cancelPendingFollowUps,
+  cancelPendingAiReplies,
   claimDueOutboundJobs,
   closeConversationIfDue,
   enqueueOutbound,
@@ -274,6 +275,7 @@ async function startServer() {
       createdAt: input.createdAt,
     });
     const cancelledFollowUps = await cancelPendingFollowUps(conversation.id);
+    const cancelledAiReplies = await cancelPendingAiReplies(conversation.id);
     const performedBy = input.performedBy || "Worker de Mensageria";
 
     if (!result.duplicate) {
@@ -305,7 +307,7 @@ async function startServer() {
       console.error("[Inbox AI] Falha ao tratar mensagem recebida:", aiError?.message || aiError);
     }
 
-    return { ...result, cancelledFollowUps, conversationId: conversation.id, aiHandling };
+    return { ...result, cancelledFollowUps, cancelledAiReplies, conversationId: conversation.id, aiHandling };
   }
 
   function normalizeIdentity(value?: string): string {
