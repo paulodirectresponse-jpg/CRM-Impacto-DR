@@ -209,7 +209,7 @@ async function startServer() {
       .trim()
       .replace(/^@/, "")
       .normalize("NFD")
-      .replace(/[\\u0300-\\u036f]/g, "")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLocaleLowerCase("en-US")
       .replace(/[^a-z0-9]/g, "");
   }
