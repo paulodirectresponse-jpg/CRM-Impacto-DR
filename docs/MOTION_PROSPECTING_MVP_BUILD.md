@@ -48,3 +48,7 @@ Branch: `codex/motion-prospecting-mvp`
 - Run the controlled channel pilot and deploy only after that pilot is reviewed.
 
 No live platform session was opened and no real DM was sent by this branch.
+
+## External messaging constraint
+
+Meta's supported Send API requires the person to initiate the conversation, and its standard messaging window is normally 24 hours after that interaction. Instagram's public guidelines also prohibit repeated commercial contact without consent. This means a supported API cannot be used to automate cold first DMs or the planned silence follow-ups. An unofficial browser adapter can be attempted only as a separate, clearly labeled risk path; it must not bypass login checks, challenges, rate limits, or account restrictions, and it cannot promise zero blocks.
