@@ -92,6 +92,15 @@ export interface OutboundJob {
   updatedAt: string;
 }
 
+export interface OutboundRecipient {
+  companyName?: string;
+  instagramUrl?: string;
+  facebookUrl?: string;
+  primaryChannel?: MessageChannel;
+}
+
+export type ClaimedOutboundJob = OutboundJob & { recipient: OutboundRecipient | null };
+
 export interface ChannelConnectionStatus {
   channel: MessageChannel;
   status: ChannelRuntimeStatus;
