@@ -11,11 +11,13 @@ import type {
   OutboundJob,
   OutboundJobKind,
   OutboundJobStatus,
+  UnmatchedInboundMessage,
 } from "../src/messaging/types";
 
 const conversations = adminDb.collection("conversations");
 const channelConnections = adminDb.collection("channelConnections");
 const outboundJobs = adminDb.collection("outboundJobs");
+const unmatchedInbound = adminDb.collection("unmatchedInbound");
 
 function stripUndefinedDeep<T>(value: T): T {
   if (value === undefined || value === null || typeof value !== "object") return value;
@@ -60,6 +62,7 @@ export async function ensureConversation(input: {
   leadId: string;
   channel: MessageChannel;
   externalThreadId?: string;
+  externalParticipantId?: string;
 }): Promise<Conversation> {
   const id = conversationIdFor(input.leadId, input.channel);
   const ref = conversations.doc(id);
@@ -71,6 +74,7 @@ export async function ensureConversation(input: {
       const current = asConversation(snapshot.id, snapshot.data() || {});
       const patch: Partial<Conversation> = { updatedAt: now };
       if (input.externalThreadId) patch.externalThreadId = input.externalThreadId;
+      if (input.externalParticipantId) patch.externalParticipantId = input.externalParticipantId;
       transaction.set(ref, stripUndefinedDeep(patch), { merge: true });
       return { ...current, ...patch };
     }
@@ -521,4 +525,87 @@ export async function updateChannelConnection(input: {
 export async function getChannelConnectionStatuses(): Promise<ChannelConnectionStatus[]> {
   const snapshot = await channelConnections.get();
   return snapshot.docs.map((doc) => ({ ...doc.data(), channel: doc.id } as ChannelConnectionStatus));
+}
+
+export async function findConversationByExternalParticipantId(
+  channel: MessageChannel,
+  externalParticipantId: string,
+): Promise<Conversation | null> {
+  const snapshot = await conversations
+    .where("channel", "==", channel)
+    .where("externalParticipantId", "==", externalParticipantId)
+    .limit(1)
+    .get();
+  const doc = snapshot.docs[0];
+  return doc ? asConversation(doc.id, doc.data()) : null;
+}
+
+export async function recordUnmatchedInbound(input: {
+  channel: MessageChannel;
+  profileUsername: string;
+  accountId?: string;
+  externalParticipantId: string;
+  externalMessageId: string;
+  deliveryId?: string;
+  text: string;
+  createdAt: string;
+}): Promise<{ message: UnmatchedInboundMessage; duplicate: boolean }> {
+  const id = stableId("unmatched", input.channel + ":" + input.profileUsername + ":" + input.externalMessageId);
+  const ref = unmatchedInbound.doc(id);
+  const receivedAt = nowIso();
+  const message: UnmatchedInboundMessage = {
+    id,
+    channel: input.channel,
+    profileUsername: input.profileUsername,
+    accountId: input.accountId,
+    externalParticipantId: input.externalParticipantId,
+    externalMessageId: input.externalMessageId,
+    deliveryId: input.deliveryId,
+    text: input.text,
+    createdAt: input.createdAt,
+    receivedAt,
+    status: "pending",
+  };
+
+  return adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (snapshot.exists) {
+      return { message: { ...snapshot.data(), id: snapshot.id } as UnmatchedInboundMessage, duplicate: true };
+    }
+    transaction.set(ref, stripUndefinedDeep(message));
+    return { message, duplicate: false };
+  });
+}
+
+export async function listUnmatchedInbound(limit = 50): Promise<UnmatchedInboundMessage[]> {
+  const safeLimit = Math.max(1, Math.min(limit, 100));
+  const snapshot = await unmatchedInbound.where("status", "==", "pending").limit(200).get();
+  return snapshot.docs
+    .map((doc) => ({ ...doc.data(), id: doc.id } as UnmatchedInboundMessage))
+    .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+    .slice(0, safeLimit);
+}
+
+export async function getUnmatchedInbound(id: string): Promise<UnmatchedInboundMessage | null> {
+  const snapshot = await unmatchedInbound.doc(id).get();
+  return snapshot.exists ? ({ ...snapshot.data(), id: snapshot.id } as UnmatchedInboundMessage) : null;
+}
+
+export async function markUnmatchedInboundLinked(
+  id: string,
+  leadId: string,
+): Promise<UnmatchedInboundMessage | null> {
+  const ref = unmatchedInbound.doc(id);
+  const now = nowIso();
+  return adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists) return null;
+    const current = { ...snapshot.data(), id: snapshot.id } as UnmatchedInboundMessage;
+    if (current.status === "linked" && current.linkedLeadId && current.linkedLeadId !== leadId) {
+      throw new Error("Inbound message is already linked to another lead.");
+    }
+    const updated = { ...current, status: "linked" as const, linkedLeadId: leadId, receivedAt: current.receivedAt || now };
+    transaction.set(ref, stripUndefinedDeep(updated), { merge: true });
+    return updated;
+  });
 }
