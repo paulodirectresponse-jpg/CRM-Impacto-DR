@@ -350,7 +350,7 @@ export const LeadDetailDrawer: React.FC = () => {
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-slate-900 leading-tight">
-                  {lead.instagramUsernameNormalized ? `@${lead.instagramUsernameNormalized}` : lead.temporaryLabel}
+                  {lead.companyName || (lead.instagramUsernameNormalized ? `@${lead.instagramUsernameNormalized}` : lead.temporaryLabel || lead.facebookUrl || lead.id)}
                 </h3>
                 {lead.instagramUrl && (
                   <a
@@ -360,6 +360,16 @@ export const LeadDetailDrawer: React.FC = () => {
                     className="text-slate-400 hover:text-indigo-600 p-1"
                     title="Abrir perfil no Instagram"
                   >
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
+                {lead.facebookUrl && (
+                  <a href={lead.facebookUrl} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-blue-600 p-1" title="Abrir no Facebook">
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
+                {lead.websiteUrl && (
+                  <a href={lead.websiteUrl} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-indigo-600 p-1" title="Abrir site da empresa">
                     <ExternalLink className="w-4 h-4" />
                   </a>
                 )}
@@ -1041,7 +1051,7 @@ export const LeadDetailDrawer: React.FC = () => {
             <span>
               Tem certeza que deseja mover o lead{" "}
               <strong className="text-slate-900 font-semibold">
-                {lead ? (lead.instagramUsernameNormalized ? `@${lead.instagramUsernameNormalized}` : lead.temporaryLabel || lead.id) : ""}
+                {lead ? (lead.companyName || (lead.instagramUsernameNormalized ? `@${lead.instagramUsernameNormalized}` : lead.temporaryLabel || lead.facebookUrl || lead.id)) : ""}
               </strong>{" "}
               para a lixeira? Você poderá restaurá-lo a qualquer momento em Configurações &gt; Lixeira.
             </span>
