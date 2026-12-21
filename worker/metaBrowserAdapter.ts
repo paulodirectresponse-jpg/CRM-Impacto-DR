@@ -239,6 +239,9 @@ export class MetaBrowserAdapter {
       const allPages = this.context.pages();
       const activePage = allPages[allPages.length - 1] || page;
       this.channelPages.set("facebook", activePage);
+      if (activePage !== page) {
+        await activePage.waitForLoadState("domcontentloaded", { timeout: 15000 }).catch(() => undefined);
+      }
       const stateAfterOpen = await inspect(activePage, "facebook");
       if (stateAfterOpen.status !== "connected") {
         throw new DeliveryError(stateAfterOpen.lastErrorMessage || "Facebook desconectado.", "failed", stateAfterOpen.lastErrorCode || "CHANNEL_NOT_READY");
