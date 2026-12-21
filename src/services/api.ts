@@ -625,6 +625,7 @@ export const api = {
     kind: OutboundJobKind;
     idempotencyKey: string;
     actor?: "paulo" | "ai" | "system";
+    followUps?: import("../messaging/types").OutboundFollowUp[];
     scheduledAt?: string;
   }) =>
     request<{ job: import("../messaging/types").OutboundJob; duplicate: boolean }>("/inbox/" + encodeURIComponent(conversationId) + "/messages", {
