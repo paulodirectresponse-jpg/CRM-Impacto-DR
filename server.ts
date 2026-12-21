@@ -13,8 +13,9 @@ import {
   listConversations,
   listMessages,
   markConversationRead,
+  updateChannelConnection,
 } from "./server/messagingStore";
-import type { ConversationStatus, MessageChannel, OutboundJobKind } from "./src/messaging/types";
+import type { ClaimedOutboundJob, ConversationStatus, MessageChannel, OutboundJobKind } from "./src/messaging/types";
 import { createServer as createViteServer } from "vite";
 import { store } from "./server/store";
 import { adminAuth } from "./server/firebaseAdmin";
@@ -232,6 +233,25 @@ async function startServer() {
   });
 
   // Worker-only endpoints. MESSAGING_WORKER_TOKEN belongs in the runtime secret store.
+  app.post("/api/internal/messaging/status", requireMessagingWorker, async (req, res) => {
+    try {
+      const { channel, status, lastErrorCode, lastErrorMessage } = req.body || {};
+      if (!isMessageChannel(channel) || !["connected", "disconnected", "needs_login", "error"].includes(status)) {
+        return res.status(400).json({ error: "Estado do canal inválido.", code: "VALIDATION_ERROR" });
+      }
+      const connection = await updateChannelConnection({
+        channel,
+        status,
+        lastErrorCode: typeof lastErrorCode === "string" ? lastErrorCode.slice(0, 100) : undefined,
+        lastErrorMessage: typeof lastErrorMessage === "string" ? lastErrorMessage.slice(0, 500) : undefined,
+        lastHeartbeatAt: new Date().toISOString(),
+      });
+      res.json(connection);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "CHANNEL_HEARTBEAT_FAILED", requestId: req.requestId });
+    }
+  });
+
   app.post("/api/internal/messaging/inbound", requireMessagingWorker, async (req, res) => {
     try {
       const { leadId, channel, externalThreadId, externalMessageId, text, createdAt } = req.body || {};
@@ -281,7 +301,19 @@ async function startServer() {
       const workerId = typeof req.body?.workerId === "string" ? req.body.workerId.trim() : "";
       if (!workerId) return res.status(400).json({ error: "Identificador do worker obrigatório.", code: "VALIDATION_ERROR" });
       const jobs = await claimDueOutboundJobs({ workerId, limit: Number(req.body?.limit) || 10 });
-      res.json({ jobs });
+      const claimedJobs: ClaimedOutboundJob[] = jobs.map((job) => {
+        const lead = store.getLeadById(job.leadId);
+        return {
+          ...job,
+          recipient: lead ? {
+            companyName: lead.companyName || lead.temporaryLabel,
+            instagramUrl: lead.instagramUrl,
+            facebookUrl: lead.facebookUrl,
+            primaryChannel: lead.primaryChannel,
+          } : null,
+        };
+      });
+      res.json({ jobs: claimedJobs });
     } catch (err: any) {
       res.status(500).json({ error: err.message, code: "OUTBOUND_CLAIM_FAILED", requestId: req.requestId });
     }
