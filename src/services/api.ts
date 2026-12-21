@@ -17,7 +17,7 @@ import {
   ImportBatch,
 } from "../types";
 import { auth } from "../lib/firebase";
-import type { ChannelConnectionStatus, Conversation, ConversationMessage, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "../messaging/types";
+import type { ChannelConnectionStatus, Conversation, ConversationMessage, InboxAiReplySuggestion, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "../messaging/types";
 
 const API_BASE = "/api";
 
@@ -623,6 +623,12 @@ export const api = {
 
   getConversationMessages: (conversationId: string, limit = 100) =>
     request<ConversationMessage[]>("/inbox/" + encodeURIComponent(conversationId) + "/messages?limit=" + limit),
+
+  suggestInboxReply: (conversationId: string) =>
+    request<InboxAiReplySuggestion>("/inbox/" + encodeURIComponent(conversationId) + "/ai-reply-suggestion", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 
   markConversationRead: (conversationId: string) =>
     request<{ success: boolean }>("/inbox/" + encodeURIComponent(conversationId) + "/read", {
