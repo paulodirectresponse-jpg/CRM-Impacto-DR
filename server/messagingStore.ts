@@ -173,6 +173,7 @@ export async function appendMessage(input: {
       lastMessagePreview: input.text.trim().slice(0, 180),
       updatedAt: now,
       status: input.direction === "inbound" ? "open" : conversation.status,
+      autoArchiveAt: input.direction === "inbound" ? null : conversation.autoArchiveAt,
       unreadCount: input.direction === "inbound" ? (conversation.unreadCount || 0) + 1 : conversation.unreadCount || 0,
     };
     if (input.direction === "inbound") patch.lastInboundAt = createdAt;
@@ -205,6 +206,16 @@ export async function enqueueOutbound(input: {
 }): Promise<{ job: OutboundJob; duplicate: boolean }> {
   if (!input.text.trim()) throw new Error("Outbound message text is required.");
   if (!input.idempotencyKey.trim()) throw new Error("Idempotency key is required.");
+  if (input.followUps?.length && input.kind !== "initial") {
+    throw new Error("Follow-ups can only be attached to an initial message.");
+  }
+  if (input.followUps && (
+    input.followUps.length > 2 ||
+    input.followUps.some((item) => !item.text.trim() || !["follow_up_24h", "follow_up_48h"].includes(item.kind)) ||
+    new Set(input.followUps.map((item) => item.kind)).size !== input.followUps.length
+  )) {
+    throw new Error("The follow-up sequence must contain unique, non-empty messages.");
+  }
   const conversationRef = conversations.doc(input.conversationId);
   const jobId = stableId("job", input.idempotencyKey);
   const messageId = stableId("msg", "queued:" + input.idempotencyKey);
@@ -466,6 +477,25 @@ export async function cancelPendingFollowUps(conversationId: string): Promise<nu
   }
   await batch.commit();
   return pending.length;
+}
+
+export async function listDueConversations(now = nowIso()): Promise<Conversation[]> {
+  const snapshot = await conversations.where("status", "==", "waiting_reply").limit(500).get();
+  return snapshot.docs
+    .map((doc) => asConversation(doc.id, doc.data()))
+    .filter((item) => !!item.autoArchiveAt && item.autoArchiveAt <= now);
+}
+
+export async function closeConversationIfDue(conversationId: string, now = nowIso()): Promise<boolean> {
+  const ref = conversations.doc(conversationId);
+  return adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists) return false;
+    const current = asConversation(snapshot.id, snapshot.data() || {});
+    if (current.status !== "waiting_reply" || !current.autoArchiveAt || current.autoArchiveAt > now) return false;
+    transaction.set(ref, { status: "closed", autoArchiveAt: null, updatedAt: now }, { merge: true });
+    return true;
+  });
 }
 
 export async function updateChannelConnection(input: {
