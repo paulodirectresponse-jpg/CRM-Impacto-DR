@@ -187,7 +187,10 @@ export async function appendMessage(input: {
 }
 
 export async function markConversationRead(conversationId: string): Promise<void> {
-  await conversations.doc(conversationId).set({ unreadCount: 0, updatedAt: nowIso() }, { merge: true });
+  const ref = conversations.doc(conversationId);
+  const snapshot = await ref.get();
+  if (!snapshot.exists || Number(snapshot.data()?.unreadCount || 0) === 0) return;
+  await ref.set({ unreadCount: 0, updatedAt: nowIso() }, { merge: true });
 }
 
 export async function enqueueOutbound(input: {
