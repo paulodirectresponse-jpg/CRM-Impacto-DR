@@ -100,21 +100,28 @@ export const InboxView: React.FC = () => {
       return;
     }
     let active = true;
-    setLoadingMessages(true);
-    api.getConversationMessages(selectedId)
-      .then((items) => {
-        if (active) setMessages(items);
-      })
-      .catch((err: any) => {
+    let firstLoad = true;
+    const refreshMessages = async () => {
+      if (firstLoad) setLoadingMessages(true);
+      try {
+        const items = await api.getConversationMessages(selectedId);
+        if (active) {
+          setMessages(items);
+          void api.markConversationRead(selectedId).catch(() => undefined);
+          setConversations((current) => current.map((item) => item.id === selectedId ? { ...item, unreadCount: 0 } : item));
+        }
+      } catch (err: any) {
         if (active) setError(err?.message || "Não foi possível carregar as mensagens.");
-      })
-      .finally(() => {
-        if (active) setLoadingMessages(false);
-      });
-    api.markConversationRead(selectedId).catch(() => undefined);
-    setConversations((items) => items.map((item) => item.id === selectedId ? { ...item, unreadCount: 0 } : item));
+      } finally {
+        if (active && firstLoad) setLoadingMessages(false);
+        firstLoad = false;
+      }
+    };
+    void refreshMessages();
+    const interval = window.setInterval(() => void refreshMessages(), 10000);
     return () => {
       active = false;
+      window.clearInterval(interval);
     };
   }, [selectedId]);
 
