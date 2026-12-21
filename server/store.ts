@@ -47,10 +47,17 @@ function normalizeFacebookPageUrl(raw?: string): string | undefined {
   if (!raw?.trim()) return undefined;
   try {
     const candidate = raw.trim();
-    const parsed = new URL(/^https?:\\/\\//i.test(candidate) ? candidate : "https://" + candidate);
-    const host = parsed.hostname.toLowerCase().replace(/^www\\./, "");
-    if (host !== "facebook.com" && host !== "m.facebook.com") return undefined;
-    const path = parsed.pathname.replace(/\\/+$/, "").toLowerCase();
+    const lowerCandidate = candidate.toLowerCase();
+    const parsed = new URL(
+      lowerCandidate.startsWith("http://") || lowerCandidate.startsWith("https://")
+        ? candidate
+        : "https://" + candidate
+    );
+    const host = parsed.hostname.toLowerCase();
+    const normalizedHost = host.startsWith("www.") ? host.slice(4) : host;
+    if (normalizedHost !== "facebook.com" && normalizedHost !== "m.facebook.com") return undefined;
+    let path = parsed.pathname.toLowerCase();
+    while (path.endsWith("/")) path = path.slice(0, -1);
     if (!path) return undefined;
     const profileId = path === "/profile.php" ? parsed.searchParams.get("id") : null;
     return "https://www.facebook.com" + path + (profileId ? "?id=" + encodeURIComponent(profileId) : "");
