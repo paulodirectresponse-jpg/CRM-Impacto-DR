@@ -25,3 +25,26 @@
 - No live social login, session cookies, AppState, access token, or password is committed.
 - No real message is sent by the CRM backend until an adapter is configured and the controlled channel verification is complete.
 - No account rotation, CAPTCHA bypass, or attempt to evade platform restrictions.
+
+
+## Implemented on the isolated branch
+
+Branch: `codex/motion-prospecting-mvp`
+
+- Kept the existing CRM data and files; no reset or deletion was performed.
+- Added Firestore conversation, message, outbound queue, and channel-health records.
+- Added authenticated CRM inbox routes and token-protected worker routes for inbound messages, job claims, delivery results, and connection heartbeat.
+- Added an inbox screen with Instagram/Facebook filters, unread counts, message history, queued replies, and active-thread refresh.
+- Added Facebook profile, SaaS/company, website, and preferred contact channel fields to lead creation and display.
+- Incoming messages can update an early-stage lead to **Respondeu**, cancel pending follow-up jobs, and write a CRM activity.
+- A confirmed first outbound delivery can move an early-stage lead to **Contatado** and save the exact message in the first-contact snapshot.
+
+## Still required before the system can send or receive real DMs
+
+- Implement the Instagram and Facebook adapters and the local/hosted worker.
+- Configure runtime secrets outside Git and verify worker heartbeats.
+- Add AI-assisted message personalization, approved reply rules, and a human handoff path.
+- Configure follow-up copy and schedule the +24h and +48h steps, with day-7 closure.
+- Run the controlled channel pilot and deploy only after that pilot is reviewed.
+
+No live platform session was opened and no real DM was sent by this branch.
