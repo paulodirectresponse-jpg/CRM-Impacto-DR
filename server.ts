@@ -151,6 +151,7 @@ async function startServer() {
         const closed = await closeConversationIfDue(conversation.id);
         if (!closed) continue;
         closedCount += 1;
+        await cancelPendingFollowUps(conversation.id);
 
         const lead = store.getLeadById(conversation.leadId);
         if (!lead) continue;
