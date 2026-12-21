@@ -274,8 +274,8 @@ async function startServer() {
       actor: "lead",
       createdAt: input.createdAt,
     });
-    const cancelledFollowUps = await cancelPendingFollowUps(conversation.id);
-    const cancelledAiReplies = await cancelPendingAiReplies(conversation.id);
+    const cancelledFollowUps = result.duplicate ? 0 : await cancelPendingFollowUps(conversation.id);
+    const cancelledAiReplies = result.duplicate ? 0 : await cancelPendingAiReplies(conversation.id);
     const performedBy = input.performedBy || "Worker de Mensageria";
 
     if (!result.duplicate) {
@@ -301,10 +301,12 @@ async function startServer() {
     }
 
     let aiHandling: { action: InboxAiAction; queued: boolean } | null = null;
-    try {
-      aiHandling = await processAiReplyForInbound(conversation, result.message);
-    } catch (aiError: any) {
-      console.error("[Inbox AI] Falha ao tratar mensagem recebida:", aiError?.message || aiError);
+    if (!result.duplicate) {
+      try {
+        aiHandling = await processAiReplyForInbound(conversation, result.message);
+      } catch (aiError: any) {
+        console.error("[Inbox AI] Falha ao tratar mensagem recebida:", aiError?.message || aiError);
+      }
     }
 
     return { ...result, cancelledFollowUps, cancelledAiReplies, conversationId: conversation.id, aiHandling };
