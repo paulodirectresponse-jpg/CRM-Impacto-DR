@@ -545,6 +545,8 @@ export async function recordUnmatchedInbound(input: {
   channel: MessageChannel;
   profileUsername: string;
   accountId?: string;
+  senderUsername?: string;
+  senderName?: string;
   externalParticipantId: string;
   externalMessageId: string;
   deliveryId?: string;
@@ -559,6 +561,8 @@ export async function recordUnmatchedInbound(input: {
     channel: input.channel,
     profileUsername: input.profileUsername,
     accountId: input.accountId,
+    senderUsername: input.senderUsername,
+    senderName: input.senderName,
     externalParticipantId: input.externalParticipantId,
     externalMessageId: input.externalMessageId,
     deliveryId: input.deliveryId,
