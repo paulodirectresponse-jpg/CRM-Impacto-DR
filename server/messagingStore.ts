@@ -4,6 +4,8 @@ import type {
   ChannelConnectionStatus,
   Conversation,
   ConversationMessage,
+  ConversationStatus,
+  InboxAiAction,
   MessageChannel,
   MessageDirection,
   MessageStatus,
@@ -92,6 +94,33 @@ export async function ensureConversation(input: {
     };
     transaction.set(ref, stripUndefinedDeep(conversation));
     return conversation;
+  });
+}
+
+export async function setConversationAiOutcome(input: {
+  conversationId: string;
+  inboundMessageId: string;
+  action: InboxAiAction;
+  reason?: string;
+}): Promise<boolean> {
+  const ref = conversations.doc(input.conversationId);
+  const now = nowIso();
+  return adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists) throw new Error("Conversation not found.");
+    const current = asConversation(snapshot.id, snapshot.data() || {});
+    if (current.aiLastProcessedInboundMessageId === input.inboundMessageId) return false;
+
+    const needsHuman = input.action === "draft" || input.action === "handoff";
+    const patch: Partial<Conversation> = {
+      aiLastProcessedInboundMessageId: input.inboundMessageId,
+      aiLastAction: input.action,
+      aiHandoffReason: needsHuman ? (input.reason || "Revise a resposta antes de enviar.") : null,
+      updatedAt: now,
+    };
+    if (needsHuman) patch.status = "needs_human";
+    transaction.set(ref, stripUndefinedDeep(patch), { merge: true });
+    return true;
   });
 }
 
