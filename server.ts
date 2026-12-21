@@ -5,6 +5,7 @@ import {
   appendMessage,
   cancelPendingFollowUps,
   claimDueOutboundJobs,
+  closeConversationIfDue,
   enqueueOutbound,
   ensureConversation,
   finishOutboundJob,
@@ -12,6 +13,7 @@ import {
   getConversation,
   listConversations,
   listMessages,
+  listDueConversations,
   markConversationRead,
   updateChannelConnection,
 } from "./server/messagingStore";
@@ -206,6 +208,19 @@ async function startServer() {
       if (!text || !idempotencyKey || !isOutboundJobKind(kind)) {
         return res.status(400).json({ error: "Texto, tipo e chave idempotente são obrigatórios.", code: "VALIDATION_ERROR" });
       }
+      const followUps = req.body?.followUps;
+      if (followUps !== undefined && (
+        kind !== "initial" ||
+        !Array.isArray(followUps) ||
+        followUps.length > 2 ||
+        followUps.some((item: any) =>
+          !item || !["follow_up_24h", "follow_up_48h"].includes(item.kind) ||
+          typeof item.text !== "string" || !item.text.trim()
+        ) ||
+        new Set(followUps.map((item: any) => item.kind)).size !== followUps.length
+      )) {
+        return res.status(400).json({ error: "A sequência de follow-up é inválida.", code: "VALIDATION_ERROR" });
+      }
       const scheduledAt = req.body?.scheduledAt;
       if (scheduledAt && (typeof scheduledAt !== "string" || Number.isNaN(Date.parse(scheduledAt)))) {
         return res.status(400).json({ error: "Data de envio inválida.", code: "VALIDATION_ERROR" });
@@ -214,6 +229,7 @@ async function startServer() {
         conversationId: conversation.id,
         kind,
         text,
+        followUps,
         idempotencyKey,
         scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
         actor: req.body?.actor === "ai" ? "ai" : req.user?.uid ? "paulo" : "system",
