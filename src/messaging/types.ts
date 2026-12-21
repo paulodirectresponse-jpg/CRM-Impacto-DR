@@ -1,0 +1,101 @@
+export type MessageChannel = "instagram" | "facebook";
+
+export type ConversationStatus =
+  | "open"
+  | "waiting_reply"
+  | "needs_human"
+  | "paused"
+  | "closed";
+
+export type MessageDirection = "inbound" | "outbound";
+
+export type MessageStatus =
+  | "queued"
+  | "sent"
+  | "received"
+  | "failed"
+  | "unknown"
+  | "cancelled";
+
+export type OutboundJobKind =
+  | "initial"
+  | "follow_up_24h"
+  | "follow_up_48h"
+  | "reply";
+
+export type OutboundJobStatus =
+  | "pending"
+  | "claimed"
+  | "sent"
+  | "failed"
+  | "unknown"
+  | "cancelled";
+
+export type ChannelRuntimeStatus =
+  | "connected"
+  | "disconnected"
+  | "needs_login"
+  | "error";
+
+export interface Conversation {
+  id: string;
+  leadId: string;
+  channel: MessageChannel;
+  status: ConversationStatus;
+  externalThreadId?: string;
+  lastMessageAt?: string;
+  lastInboundAt?: string;
+  lastOutboundAt?: string;
+  unreadCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  conversationId: string;
+  leadId: string;
+  channel: MessageChannel;
+  direction: MessageDirection;
+  status: MessageStatus;
+  text: string;
+  externalMessageId?: string;
+  queuedAt?: string;
+  sentAt?: string;
+  receivedAt?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  actor?: "paulo" | "ai" | "system" | "lead";
+  createdAt: string;
+}
+
+export interface OutboundJob {
+  id: string;
+  conversationId: string;
+  leadId: string;
+  channel: MessageChannel;
+  kind: OutboundJobKind;
+  status: OutboundJobStatus;
+  messageId: string;
+  text: string;
+  scheduledAt: string;
+  idempotencyKey: string;
+  attemptCount: number;
+  workerId?: string;
+  claimedAt?: string;
+  finishedAt?: string;
+  externalMessageId?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelConnectionStatus {
+  channel: MessageChannel;
+  status: ChannelRuntimeStatus;
+  lastHeartbeatAt?: string;
+  lastErrorCode?: string;
+  lastErrorMessage?: string;
+  updatedAt: string;
+}
