@@ -39,15 +39,15 @@ Branch: `codex/motion-prospecting-mvp`
 - Incoming messages can update an early-stage lead to **Respondeu**, cancel pending follow-up jobs, and write a CRM activity.
 - A confirmed first outbound delivery can move an early-stage lead to **Contatado** and save the exact message in the first-contact snapshot.
 
-## Still required before the system can send or receive real DMs
+## Worker implementation and remaining work
 
-- Implement the Instagram and Facebook adapters and the local/hosted worker.
-- Configure runtime secrets outside Git and verify worker heartbeats.
-- Add AI-assisted message personalization, approved reply rules, and a human handoff path.
-- Configure follow-up copy and schedule the +24h and +48h steps, with day-7 closure.
-- Run the controlled channel pilot and deploy only after that pilot is reviewed.
-
-No live platform session was opened and no real DM was sent by this branch.
+- Added a visible local Chromium worker with separate Instagram/Facebook page handling, manual login, channel heartbeats, configurable pacing, and no automatic retry for uncertain delivery.
+- Added a local daily cap (default 30 confirmed sends) and minimum spacing (default 60 seconds). These are operating limits, not a guarantee against platform restrictions.
+- The profile directory and worker secret stay outside Git; no social login has been performed by this branch.
+- Automated inbound capture is still missing. Until that is implemented, the CRM cannot discover new replies on its own.
+- AI-assisted personalization, approved reply rules, and human handoff are still pending.
+- Follow-up copy, +24h/+48h scheduling, and day-7 closure are still pending.
+- No controlled live send or platform login has been performed. The worker remains experimental and needs a one-channel pilot before normal use.
 
 ## External messaging constraint
 
