@@ -43,6 +43,22 @@ export function stripUndefinedDeep<T>(val: T): T {
   return res;
 }
 
+function normalizeFacebookPageUrl(raw?: string): string | undefined {
+  if (!raw?.trim()) return undefined;
+  try {
+    const candidate = raw.trim();
+    const parsed = new URL(/^https?:\\/\\//i.test(candidate) ? candidate : "https://" + candidate);
+    const host = parsed.hostname.toLowerCase().replace(/^www\\./, "");
+    if (host !== "facebook.com" && host !== "m.facebook.com") return undefined;
+    const path = parsed.pathname.replace(/\\/+$/, "").toLowerCase();
+    if (!path) return undefined;
+    const profileId = path === "/profile.php" ? parsed.searchParams.get("id") : null;
+    return "https://www.facebook.com" + path + (profileId ? "?id=" + encodeURIComponent(profileId) : "");
+  } catch {
+    return undefined;
+  }
+}
+
 interface StoredApifyIntegration {
   token?: string;
   accountId?: string;
@@ -1148,6 +1164,10 @@ class StoreManager {
       source: "active" | "paid";
       instagramUrl?: string;
       instagramUsername?: string;
+      facebookUrl?: string;
+      websiteUrl?: string;
+      companyName?: string;
+      primaryChannel?: "instagram" | "facebook";
       temporaryLabel?: string;
       audienceId: string;
       manualClass?: OperationalClass;
@@ -1180,14 +1200,21 @@ class StoreManager {
 
     let normUrl = "";
     let normUsername = "";
+    const normalizedFacebookUrl = normalizeFacebookPageUrl(payload.facebookUrl);
+    if (payload.facebookUrl?.trim() && !normalizedFacebookUrl) {
+      return { error: "Link do Facebook inválido. Use a URL pública da página ou perfil.", code: "VALIDATION_ERROR" };
+    }
+    if (payload.primaryChannel && !["instagram", "facebook"].includes(payload.primaryChannel)) {
+      return { error: "Canal de primeiro contato inválido.", code: "VALIDATION_ERROR" };
+    }
 
     const rawInput = payload.instagramUrl || payload.instagramUsername;
     if (rawInput) {
       const norm = normalizeInstagramIdentity(rawInput);
       if (!norm.isValid) {
-        if (payload.source === "active") {
+        if (payload.source === "active" && payload.primaryChannel !== "facebook" && !normalizedFacebookUrl) {
           return {
-            error: "Link ou @username do Instagram inválido. Formato esperado: @perfil ou instagram.com/perfil",
+            error: "Link ou @username do Instagram inválido. Use um perfil válido ou escolha o Facebook como canal.",
             code: "VALIDATION_ERROR",
           };
         }
@@ -1197,11 +1224,14 @@ class StoreManager {
       }
     }
 
-    if (payload.source === "active" && !normUsername) {
-      return {
-        error: "Para prospecção ativa, é obrigatório informar um @username ou link de perfil do Instagram válido.",
-        code: "VALIDATION_ERROR",
-      };
+    if (payload.source === "active" && payload.primaryChannel === "instagram" && !normUsername) {
+      return { error: "Para iniciar pelo Instagram, informe um perfil válido do Instagram.", code: "VALIDATION_ERROR" };
+    }
+    if (payload.source === "active" && payload.primaryChannel === "facebook" && !normalizedFacebookUrl) {
+      return { error: "Para iniciar pelo Facebook, informe uma URL válida da página ou perfil.", code: "VALIDATION_ERROR" };
+    }
+    if (payload.source === "active" && !normUsername && !normalizedFacebookUrl && !payload.companyName?.trim() && !payload.temporaryLabel?.trim()) {
+      return { error: "Informe o Instagram, o Facebook ou ao menos o nome da empresa.", code: "VALIDATION_ERROR" };
     }
 
     if (payload.source === "paid" && !normUsername && (!payload.temporaryLabel || !payload.temporaryLabel.trim())) {
@@ -1222,6 +1252,17 @@ class StoreManager {
         };
       }
     }
+    if (normalizedFacebookUrl) {
+      const existing = this.db.leads.find((lead) => lead.facebookUrl === normalizedFacebookUrl);
+      if (existing && !payload.duplicateOverride) {
+        return {
+          conflict: true,
+          code: "DUPLICATE_LEAD",
+          error: "Já existe um lead cadastrado com esta página do Facebook.",
+          duplicateLead: existing,
+        };
+      }
+    }
 
     const now = getCurrentIso();
     const newId = `lead_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -1232,7 +1273,11 @@ class StoreManager {
       discoverySource: payload.discoverySource || "manual",
       instagramUrl: normUrl || undefined,
       instagramUsernameNormalized: normUsername || undefined,
-      temporaryLabel: payload.temporaryLabel?.trim() || undefined,
+      facebookUrl: normalizedFacebookUrl,
+      websiteUrl: payload.websiteUrl?.trim() || undefined,
+      companyName: payload.companyName?.trim() || undefined,
+      primaryChannel: payload.primaryChannel || (normalizedFacebookUrl && !normUsername ? "facebook" : normUsername ? "instagram" : undefined),
+      temporaryLabel: payload.temporaryLabel?.trim() || payload.companyName?.trim() || undefined,
       audienceId: payload.audienceId,
       manualClass: payload.manualClass || "PENDENTE",
       status: "novo",
@@ -1277,7 +1322,7 @@ class StoreManager {
         leadId: newId,
         type: "duplicate_override",
         title: "Override de duplicidade",
-        description: `Cadastro confirmado conscientemente apesar de @${normUsername} já existir.`,
+        description: "Cadastro confirmado conscientemente apesar de uma identidade duplicada já existir.",
         performedBy,
       });
     }
