@@ -144,7 +144,7 @@ export const InboxView: React.FC = () => {
         : String(Date.now()) + "-" + Math.random().toString(36).slice(2);
       await api.queueMessage(selected.id, {
         text,
-        kind: "reply",
+        kind: messages.length === 0 ? "initial" : "reply",
         actor: "paulo",
         idempotencyKey: key,
       });
