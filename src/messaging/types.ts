@@ -49,6 +49,9 @@ export interface Conversation {
   lastInboundAt?: string;
   lastOutboundAt?: string;
   autoArchiveAt?: string | null;
+  aiLastProcessedInboundMessageId?: string;
+  aiLastAction?: InboxAiAction;
+  aiHandoffReason?: string | null;
   unreadCount: number;
   createdAt: string;
   updatedAt: string;
@@ -120,7 +123,7 @@ export type InboxAiCategory =
   | "complaint"
   | "other";
 
-export type InboxAiAction = "draft" | "handoff" | "no_reply";
+export type InboxAiAction = "auto_reply" | "draft" | "handoff" | "no_reply";
 
 export interface InboxAiReplySuggestion {
   category: InboxAiCategory;
