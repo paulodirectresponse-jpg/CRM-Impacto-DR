@@ -26,6 +26,7 @@ type InboxFilter = "all" | "unread" | MessageChannel;
 function leadTitle(row: InboxRow): string {
   const lead = row.lead;
   return (
+    lead?.companyName ||
     lead?.customerData?.company ||
     lead?.temporaryLabel ||
     lead?.profileData?.fullName ||
