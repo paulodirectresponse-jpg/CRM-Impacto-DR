@@ -288,6 +288,8 @@ export const InboxView: React.FC = () => {
                     {item.channel === "instagram" ? <Instagram className="h-3.5 w-3.5 text-fuchsia-600" /> : <Facebook className="h-3.5 w-3.5 text-blue-600" />}
                     {item.channel === "instagram" ? "Instagram" : "Facebook"}
                     <span>·</span>
+                    {item.senderUsername ? "@" + item.senderUsername : item.senderName || "Remetente não identificado"}
+                    <span>·</span>
                     {new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(item.createdAt))}
                   </div>
                   <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">{item.text}</p>
