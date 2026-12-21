@@ -17,7 +17,7 @@ import {
   ImportBatch,
 } from "../types";
 import { auth } from "../lib/firebase";
-import type { ChannelConnectionStatus, Conversation, ConversationMessage, MessageChannel, OutboundJobKind } from "../messaging/types";
+import type { ChannelConnectionStatus, Conversation, ConversationMessage, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "../messaging/types";
 
 const API_BASE = "/api";
 
@@ -611,6 +611,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+
+  getUnmatchedInboundMessages: () =>
+    request<UnmatchedInboundMessage[]>("/inbox/unmatched"),
+
+  linkUnmatchedInboundMessage: (messageId: string, leadId: string) =>
+    request<{ conversationId: string; duplicate: boolean; unmatched: UnmatchedInboundMessage | null }>(
+      "/inbox/unmatched/" + encodeURIComponent(messageId) + "/link",
+      { method: "POST", body: JSON.stringify({ leadId }) },
+    ),
 
   getConversationMessages: (conversationId: string, limit = 100) =>
     request<ConversationMessage[]>("/inbox/" + encodeURIComponent(conversationId) + "/messages?limit=" + limit),
