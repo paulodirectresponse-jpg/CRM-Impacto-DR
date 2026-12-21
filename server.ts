@@ -509,10 +509,11 @@ async function startServer() {
         return res.status(200).json({ received: true, matched: true, duplicate: result.duplicate });
       }
 
+      let participantIdentity: { username?: string; name?: string } | null = null;
       let matchedLead = null;
       try {
-        const identity = await resolveUploadPostParticipant({ channel, participantId: externalParticipantId });
-        matchedLead = findLeadForWebhookIdentity(channel, identity);
+        participantIdentity = await resolveUploadPostParticipant({ channel, participantId: externalParticipantId });
+        matchedLead = findLeadForWebhookIdentity(channel, participantIdentity);
       } catch (lookupError: any) {
         console.error("[Upload-Post] Falha ao resolver o perfil do remetente:", lookupError?.message || lookupError);
       }
@@ -534,6 +535,8 @@ async function startServer() {
         channel,
         profileUsername,
         accountId: typeof payload.account_id === "string" ? payload.account_id : undefined,
+        senderUsername: participantIdentity?.username || (typeof payload.sender?.username === "string" ? payload.sender.username : undefined),
+        senderName: participantIdentity?.name || (typeof payload.sender?.name === "string" ? payload.sender.name : undefined),
         externalParticipantId,
         externalMessageId,
         deliveryId,
