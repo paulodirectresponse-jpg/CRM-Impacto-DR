@@ -52,7 +52,9 @@ Branch: `codex/motion-prospecting-mvp`
 - After 7 days without an inbound reply, conversation maintenance closes the thread, cancels any still-pending follow-ups, archives the lead, and records the reason in the CRM activity history. Maintenance runs from the local worker and as a catch-up when the Inbox is opened.
 - The receiver is implemented, but is not active yet: the app needs a public HTTPS URL, an Upload-Post subscription for `dm_received`, and server secrets for the signing secret and path token. No subscription has been created and no live message has been processed by this app.
 - Until the deployed receiver is connected and verified with a controlled inbound message on each channel, do not use unattended follow-ups for real prospects. A reply that never reaches the webhook cannot cancel the queue.
-- AI-assisted personalization and automated reply rules are still pending. Manual replies can be queued from the Inbox.
+- Added an authenticated AI reply-suggestion endpoint and a button in the Inbox. It uses up to 30 recent messages and public lead identifiers to classify the latest reply and place a short suggestion in the composer.
+- The AI is instructed to hand off pricing, negotiation, scope, delivery dates, payment, complaints, and preview requests without an available asset link; it should not answer requests to stop contact. Paulo reviews and explicitly queues every AI suggestion. AI replies are not sent automatically in this block.
+- AI suggestions use the CRM's existing OpenAI configuration and require `aiEnabled`. Automatic AI sending, persistent consent/suppression fields, and notifications while the Inbox is closed remain for later blocks.
 - No controlled live send or platform login has been performed. The worker remains experimental and needs a one-channel pilot before normal use.
 
 ## External messaging constraint
