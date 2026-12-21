@@ -133,11 +133,18 @@ async function sendAndConfirm(page: Page, text: string): Promise<void> {
 }
 
 export class MetaBrowserAdapter {
+  private readonly channelPages = new Map<MessageChannel, Page>();
+
   constructor(private readonly context: BrowserContext) {}
 
   private async getPage(channel: MessageChannel): Promise<Page> {
-    const existing = this.context.pages().find((page) => page.url().includes(channel === "instagram" ? "instagram.com" : "facebook.com"));
-    return existing || this.context.newPage();
+    const cached = this.channelPages.get(channel);
+    if (cached && !cached.isClosed()) return cached;
+    const domain = channel === "instagram" ? "instagram.com" : "facebook.com";
+    const existing = this.context.pages().find((page) => page.url().includes(domain));
+    const page = existing || await this.context.newPage();
+    this.channelPages.set(channel, page);
+    return page;
   }
 
   async probe(channel: MessageChannel): Promise<ChannelProbe> {
@@ -229,7 +236,9 @@ export class MetaBrowserAdapter {
         throw new DeliveryError("A página não oferece um botão de mensagem detectável.", "failed", "MESSAGE_ACTION_NOT_FOUND");
       }
       await page.waitForTimeout(1200);
-      const activePage = this.context.pages().at(-1) || page;
+      const allPages = this.context.pages();
+      const activePage = allPages[allPages.length - 1] || page;
+      this.channelPages.set("facebook", activePage);
       const stateAfterOpen = await inspect(activePage, "facebook");
       if (stateAfterOpen.status !== "connected") {
         throw new DeliveryError(stateAfterOpen.lastErrorMessage || "Facebook desconectado.", "failed", stateAfterOpen.lastErrorCode || "CHANNEL_NOT_READY");
