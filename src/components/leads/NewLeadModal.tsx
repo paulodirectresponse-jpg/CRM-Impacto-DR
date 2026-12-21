@@ -366,6 +366,7 @@ export const NewLeadModal: React.FC = () => {
                 }`}
               >
                 <Instagram className="w-4 h-4" />
+                <Facebook className="w-4 h-4" />
                 <span>Prospecção Ativa (Instagram / Facebook)</span>
               </button>
               <button
