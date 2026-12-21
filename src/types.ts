@@ -5,6 +5,8 @@
 
 export type AcquisitionSource = "active" | "paid";
 
+export type ProspectingChannel = "instagram" | "facebook";
+
 export type DiscoverySource = "manual" | "apify";
 
 export type OperationalClass = "A" | "B" | "C" | "PENDENTE" | "RECUSADO";
@@ -132,6 +134,10 @@ export interface Lead {
   discoverySource?: DiscoverySource;
   instagramUrl?: string;
   instagramUsernameNormalized?: string;
+  facebookUrl?: string;
+  websiteUrl?: string;
+  companyName?: string;
+  primaryChannel?: ProspectingChannel;
   temporaryLabel?: string;
   audienceId: string;
   manualClass: OperationalClass;
