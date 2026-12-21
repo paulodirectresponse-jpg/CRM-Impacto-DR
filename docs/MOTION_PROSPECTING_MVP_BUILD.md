@@ -46,7 +46,7 @@ Branch: `codex/motion-prospecting-mvp`
 - The profile directory and worker secret stay outside Git; no social login has been performed by this branch.
 - The inbox API accepts inbound messages, updates the lead, and cancels pending follow-ups. The visible browser worker does not yet discover incoming messages by itself, so this path currently depends on an inbound event reaching the API.
 - An initial message can carry two personalized follow-up texts. After confirmed delivery, they are scheduled for +24 hours and +72 hours from that delivery (24 hours between follow-ups); a received message cancels pending follow-ups.
-- After 7 days without an inbound reply, conversation maintenance closes the thread, archives the lead, and records the reason in the CRM activity history. Maintenance runs from the local worker and as a catch-up when the Inbox is opened.
+- After 7 days without an inbound reply, conversation maintenance closes the thread, cancels any still-pending follow-ups, archives the lead, and records the reason in the CRM activity history. Maintenance runs from the local worker and as a catch-up when the Inbox is opened.
 - Because automatic inbound capture is not implemented yet, do not enable unattended follow-up sending for real prospects: replies made outside the CRM might not cancel the queue. This is a built flow, not a production-ready cadence.
 - AI-assisted personalization and automated reply rules are still pending. Manual replies can be queued from the Inbox.
 - No controlled live send or platform login has been performed. The worker remains experimental and needs a one-channel pilot before normal use.
