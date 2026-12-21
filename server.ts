@@ -229,20 +229,12 @@ async function startServer() {
     channel: MessageChannel,
     identity: { username?: string; name?: string } | null,
   ) {
-    if (!identity) return null;
+    if (!identity || channel !== "instagram") return null;
     const leads = store.getLeads({ isArchived: false });
-    const key = normalizeIdentity(channel === "instagram" ? identity.username : identity.name);
+    const key = normalizeIdentity(identity.username);
     if (!key) return null;
 
-    const matches = leads.filter((lead) => {
-      if (channel === "instagram") return instagramHandleForLead(lead) === key;
-      return [
-        lead.companyName,
-        lead.customerData?.company,
-        lead.profileData?.fullName,
-        lead.temporaryLabel,
-      ].some((value) => normalizeIdentity(value) === key);
-    });
+    const matches = leads.filter((lead) => instagramHandleForLead(lead) === key);
     return matches.length === 1 ? matches[0] : null;
   }
 
@@ -491,7 +483,7 @@ async function startServer() {
         : [];
       const text = (rawText || (attachmentTypes.length ? "[Anexo recebido: " + attachmentTypes.join(", ") + "]" : "[Mensagem recebida sem texto]")).slice(0, 5000);
       const timestamp = Number(payload.timestamp);
-      const createdAt = Number.isFinite(timestamp) && timestamp > 0
+      const createdAt = Number.isFinite(timestamp) && timestamp > 0 && timestamp < 8.64e15
         ? new Date(timestamp).toISOString()
         : typeof payload.created_at === "string" && !Number.isNaN(Date.parse(payload.created_at))
           ? new Date(payload.created_at).toISOString()
