@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  Sparkles,
   Wifi,
 } from "lucide-react";
 import type { Lead } from "../../types";
@@ -16,6 +17,7 @@ import type {
   ChannelConnectionStatus,
   Conversation,
   ConversationMessage,
+  InboxAiReplySuggestion,
   MessageChannel,
   UnmatchedInboundMessage,
 } from "../../messaging/types";
@@ -51,6 +53,20 @@ function connectionLabel(status?: ChannelConnectionStatus): string {
   return "Worker desconectado";
 }
 
+function aiCategoryLabel(category: InboxAiReplySuggestion["category"]): string {
+  const labels: Record<InboxAiReplySuggestion["category"], string> = {
+    interest: "interesse",
+    preview_request: "pedido de prévia",
+    price: "preço",
+    objection: "objeção",
+    meeting: "reunião",
+    not_interested: "sem interesse",
+    complaint: "reclamação",
+    other: "outro",
+  };
+  return labels[category];
+}
+
 function messageStatusLabel(status: ConversationMessage["status"]): string {
   if (status === "sent") return "Enviada";
   if (status === "received") return "Recebida";
@@ -78,6 +94,8 @@ export const InboxView: React.FC = () => {
   const [loadingInbox, setLoadingInbox] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
+  const [suggestingAi, setSuggestingAi] = useState(false);
+  const [aiSuggestion, setAiSuggestion] = useState<InboxAiReplySuggestion | null>(null);
   const [error, setError] = useState("");
 
   const selected = conversations.find((item) => item.id === selectedId) || null;
@@ -108,6 +126,7 @@ export const InboxView: React.FC = () => {
   }, [refreshInbox]);
 
   useEffect(() => {
+    setAiSuggestion(null);
     if (!selectedId) {
       setMessages([]);
       return;
@@ -182,6 +201,22 @@ export const InboxView: React.FC = () => {
     }
   };
 
+  const generateAiSuggestion = async () => {
+    if (!selected || suggestingAi || messages[messages.length - 1]?.direction !== "inbound") return;
+    setSuggestingAi(true);
+    setError("");
+    setAiSuggestion(null);
+    try {
+      const suggestion = await api.suggestInboxReply(selected.id);
+      setAiSuggestion(suggestion);
+      if (suggestion.action === "draft") setDraft(suggestion.replyText);
+    } catch (err: any) {
+      setError(err?.message || "Não foi possível gerar a sugestão da IA.");
+    } finally {
+      setSuggestingAi(false);
+    }
+  };
+
   const sendReply = async (event: React.FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
@@ -208,6 +243,7 @@ export const InboxView: React.FC = () => {
         ] : undefined,
       });
       setDraft("");
+      setAiSuggestion(null);
       setFollowUp24Draft("");
       setFollowUp48Draft("");
       setScheduleFollowups(false);
@@ -423,6 +459,19 @@ export const InboxView: React.FC = () => {
               </div>
 
               <form onSubmit={sendReply} className="border-t border-slate-200 bg-white p-3 sm:p-4">
+                {aiSuggestion && (
+                  <div className={aiSuggestion.action === "draft" ? "mb-3 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs text-indigo-950" : "mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950"}>
+                    <div className="font-bold">
+                      {aiSuggestion.action === "draft"
+                        ? "Sugestão de resposta · revise antes de enviar"
+                        : aiSuggestion.action === "no_reply"
+                          ? "A IA recomenda não responder"
+                          : "A IA recomenda sua análise"}
+                      <span className="ml-1 font-medium opacity-70">({aiCategoryLabel(aiSuggestion.category)})</span>
+                    </div>
+                    <p className="mt-1 leading-relaxed">{aiSuggestion.reason}</p>
+                  </div>
+                )}
                 {messages.length === 0 && (
                   <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
                     <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
@@ -477,6 +526,15 @@ export const InboxView: React.FC = () => {
                     placeholder="Escreva uma resposta…"
                     className="min-h-[48px] flex-1 resize-y rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-indigo-400 focus:bg-white"
                   />
+                  <button
+                    type="button"
+                    onClick={() => void generateAiSuggestion()}
+                    disabled={suggestingAi || messages[messages.length - 1]?.direction !== "inbound" || selected.status === "paused" || selected.status === "closed"}
+                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-indigo-200 bg-white px-3 text-xs font-bold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {suggestingAi ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                    <span>{suggestingAi ? "Analisando…" : "IA"}</span>
+                  </button>
                   <button
                     type="submit"
                     disabled={!draft.trim() || sending || selected.status === "paused" || selected.status === "closed"}
