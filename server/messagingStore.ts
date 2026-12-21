@@ -7,6 +7,7 @@ import type {
   MessageChannel,
   MessageDirection,
   MessageStatus,
+  OutboundFollowUp,
   OutboundJob,
   OutboundJobKind,
   OutboundJobStatus,
@@ -197,6 +198,7 @@ export async function enqueueOutbound(input: {
   conversationId: string;
   kind: OutboundJobKind;
   text: string;
+  followUps?: OutboundFollowUp[];
   scheduledAt?: string;
   idempotencyKey: string;
   actor?: "paulo" | "ai" | "system";
@@ -231,6 +233,7 @@ export async function enqueueOutbound(input: {
       leadId: conversation.leadId,
       channel: conversation.channel,
       kind: input.kind,
+      followUps: input.kind === "initial" ? input.followUps?.filter((item) => item.text.trim()) : undefined,
       status: "pending",
       messageId,
       text: input.text.trim(),
@@ -246,6 +249,7 @@ export async function enqueueOutbound(input: {
       leadId: conversation.leadId,
       channel: conversation.channel,
       direction: "outbound",
+      kind: input.kind,
       status: "queued",
       text: input.text.trim(),
       actor: input.actor || "system",
@@ -391,9 +395,51 @@ export async function finishOutboundJob(input: {
         patch.lastMessageAt = now;
         patch.lastOutboundAt = now;
         patch.status = "waiting_reply";
+        if (current.kind === "initial") {
+          patch.autoArchiveAt = new Date(new Date(now).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        }
       }
       if (input.outcome === "unknown") patch.status = "needs_human";
       transaction.set(conversationRef, patch, { merge: true });
+    }
+    if (input.outcome === "sent" && current.kind === "initial" && current.followUps?.length) {
+      for (const followUp of current.followUps) {
+        const delayHours = followUp.kind === "follow_up_24h" ? 24 : 72;
+        const scheduledAt = new Date(new Date(now).getTime() + delayHours * 60 * 60 * 1000).toISOString();
+        const idempotencyKey = digest(current.idempotencyKey + ":" + followUp.kind);
+        const followJobId = stableId("job", "sequence:" + current.id + ":" + followUp.kind);
+        const followMessageId = stableId("msg", "queued:" + idempotencyKey);
+        const followJob: OutboundJob = {
+          id: followJobId,
+          conversationId: current.conversationId,
+          leadId: current.leadId,
+          channel: current.channel,
+          kind: followUp.kind,
+          status: "pending",
+          messageId: followMessageId,
+          text: followUp.text.trim(),
+          scheduledAt,
+          idempotencyKey,
+          attemptCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const followMessage: ConversationMessage = {
+          id: followMessageId,
+          conversationId: current.conversationId,
+          leadId: current.leadId,
+          channel: current.channel,
+          direction: "outbound",
+          kind: followUp.kind,
+          status: "queued",
+          text: followUp.text.trim(),
+          actor: "system",
+          queuedAt: now,
+          createdAt: now,
+        };
+        transaction.set(outboundJobs.doc(followJobId), stripUndefinedDeep(followJob));
+        transaction.set(conversationRef.collection("messages").doc(followMessageId), stripUndefinedDeep(followMessage));
+      }
     }
     return updated;
   });
