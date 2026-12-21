@@ -110,6 +110,25 @@ export interface OutboundRecipient {
 
 export type ClaimedOutboundJob = OutboundJob & { recipient: OutboundRecipient | null };
 
+export type InboxAiCategory =
+  | "interest"
+  | "preview_request"
+  | "price"
+  | "objection"
+  | "meeting"
+  | "not_interested"
+  | "complaint"
+  | "other";
+
+export type InboxAiAction = "draft" | "handoff" | "no_reply";
+
+export interface InboxAiReplySuggestion {
+  category: InboxAiCategory;
+  action: InboxAiAction;
+  replyText: string;
+  reason: string;
+}
+
 export interface UnmatchedInboundMessage {
   id: string;
   channel: MessageChannel;
