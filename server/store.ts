@@ -1339,7 +1339,7 @@ class StoreManager {
 
   public async updateLead(
     id: string,
-    patch: Partial<Lead> & { lossReasonId?: string; lossReasonOther?: string; lossReasonOtherText?: string; expectedVersion?: number },
+    patch: Partial<Lead> & { lossReasonId?: string; lossReasonOther?: string; lossReasonOtherText?: string; expectedVersion?: number; firstContactMessage?: string },
     performedBy = "Operador"
   ): Promise<{ lead?: Lead; error?: string; conflict?: boolean; currentLead?: Lead; code?: string }> {
     const index = this.db.leads.findIndex((l) => l.id === id);
@@ -1349,7 +1349,7 @@ class StoreManager {
 
     const current = this.db.leads[index];
     const requestedExpectedVersion = patch.expectedVersion ?? current.version;
-    const { expectedVersion: _expectedVersion, lossReasonOtherText: _lossReasonOtherText, ...persistablePatch } = patch;
+    const { expectedVersion: _expectedVersion, lossReasonOtherText: _lossReasonOtherText, firstContactMessage, ...persistablePatch } = patch;
     const pendingActivities: Array<Omit<Activity, "id" | "timestamp">> = [];
     let scriptToLockId: string | null = null;
 
@@ -1376,7 +1376,7 @@ class StoreManager {
       // When marking Contatado on active lead, require scriptVersionId
       if (targetStatus === "contatado" && current.source === "active") {
         const scriptIdToUse = patch.scriptVersionId || current.scriptVersionId;
-        if (!scriptIdToUse) {
+        if (!scriptIdToUse && performedBy !== "Worker de Mensageria") {
           return {
             error: "Ao marcar Contatado em prospecção ativa, é obrigatório selecionar a versão do script utilizada.",
             code: "VALIDATION_ERROR",
@@ -1427,9 +1427,9 @@ class StoreManager {
             audienceIdAtFirstContact: patch.audienceId || current.audienceId,
             audienceNameAtFirstContact: targetAudience?.name,
             scriptVersionIdAtFirstContact: scriptId,
-            scriptNameAtFirstContact: targetScript?.baseName,
+            scriptNameAtFirstContact: targetScript?.baseName || (firstContactMessage ? "Mensagem enviada pelo CRM" : undefined),
             scriptVersionAtFirstContact: targetScript?.version,
-            scriptContentAtFirstContact: targetScript?.content,
+            scriptContentAtFirstContact: firstContactMessage || targetScript?.content,
             sourceAtFirstContact: current.source,
             firstContactAt: now,
             performedBy,
