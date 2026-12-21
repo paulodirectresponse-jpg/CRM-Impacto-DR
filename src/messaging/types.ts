@@ -47,6 +47,7 @@ export interface Conversation {
   lastMessagePreview?: string;
   lastInboundAt?: string;
   lastOutboundAt?: string;
+  autoArchiveAt?: string | null;
   unreadCount: number;
   createdAt: string;
   updatedAt: string;
@@ -58,6 +59,7 @@ export interface ConversationMessage {
   leadId: string;
   channel: MessageChannel;
   direction: MessageDirection;
+  kind?: OutboundJobKind;
   status: MessageStatus;
   text: string;
   externalMessageId?: string;
@@ -70,12 +72,18 @@ export interface ConversationMessage {
   createdAt: string;
 }
 
+export interface OutboundFollowUp {
+  kind: "follow_up_24h" | "follow_up_48h";
+  text: string;
+}
+
 export interface OutboundJob {
   id: string;
   conversationId: string;
   leadId: string;
   channel: MessageChannel;
   kind: OutboundJobKind;
+  followUps?: OutboundFollowUp[];
   status: OutboundJobStatus;
   messageId: string;
   text: string;
