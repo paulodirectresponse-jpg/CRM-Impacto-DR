@@ -120,6 +120,7 @@ async function main(): Promise<void> {
   const channelReady = new Map<MessageChannel, boolean>(channels.map((channel) => [channel, false]));
   const blockedChannels = new Set<MessageChannel>();
   let lastProbeAt = 0;
+  let lastMaintenanceAt = 0;
 
   process.on("SIGINT", () => {
     stopping = true;
@@ -130,6 +131,18 @@ async function main(): Promise<void> {
   });
 
   while (!stopping) {
+    if (Date.now() - lastMaintenanceAt >= 60000) {
+      try {
+        const maintenance = await callWorkerApi<{ closed: number }>("/api/internal/messaging/maintenance", { workerId });
+        if (maintenance.closed > 0) {
+          console.log("Conversas encerradas após 7 dias sem resposta: " + maintenance.closed + ".");
+        }
+      } catch (error: any) {
+        console.error("Falha na manutenção de conversas:", error.message);
+      }
+      lastMaintenanceAt = Date.now();
+    }
+
     if (state.day !== saoPauloDay()) {
       state = { day: saoPauloDay(), sentToday: 0, lastSentAt: 0 };
       await saveState();
