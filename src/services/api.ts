@@ -609,7 +609,7 @@ export const api = {
     }),
 
   getConversationMessages: (conversationId: string, limit = 100) =>
-    request<ConversationMessage>("/inbox/" + encodeURIComponent(conversationId) + "/messages?limit=" + limit),
+    request<ConversationMessage[]>("/inbox/" + encodeURIComponent(conversationId) + "/messages?limit=" + limit),
 
   markConversationRead: (conversationId: string) =>
     request<{ success: boolean }>("/inbox/" + encodeURIComponent(conversationId) + "/read", {
