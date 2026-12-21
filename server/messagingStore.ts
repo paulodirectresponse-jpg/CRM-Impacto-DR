@@ -4,7 +4,6 @@ import type {
   ChannelConnectionStatus,
   Conversation,
   ConversationMessage,
-  ConversationStatus,
   InboxAiAction,
   MessageChannel,
   MessageDirection,
@@ -284,6 +283,7 @@ export async function enqueueOutbound(input: {
       text: input.text.trim(),
       scheduledAt: input.scheduledAt || now,
       idempotencyKey: digest(input.idempotencyKey),
+      actor: input.actor || "system",
       attemptCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -488,6 +488,39 @@ export async function finishOutboundJob(input: {
     }
     return updated;
   });
+}
+
+export async function cancelPendingAiReplies(conversationId: string): Promise<number> {
+  const snapshot = await outboundJobs.where("conversationId", "==", conversationId).get();
+  const pending = snapshot.docs.filter((doc) => {
+    const job = doc.data() as OutboundJob;
+    return job.status === "pending" && job.kind === "reply" && job.actor === "ai";
+  });
+  if (pending.length === 0) return 0;
+
+  const now = nowIso();
+  const batch = adminDb.batch();
+  for (const doc of pending) {
+    const job = doc.data() as OutboundJob;
+    batch.set(doc.ref, {
+      status: "cancelled",
+      updatedAt: now,
+      finishedAt: now,
+      errorCode: "AI_REPLY_SUPERSEDED",
+      errorMessage: "Uma nova mensagem chegou antes do envio desta resposta automática.",
+    }, { merge: true });
+    batch.set(
+      conversations.doc(conversationId).collection("messages").doc(job.messageId),
+      {
+        status: "cancelled",
+        errorCode: "AI_REPLY_SUPERSEDED",
+        errorMessage: "Uma nova mensagem chegou antes do envio desta resposta automática.",
+      },
+      { merge: true },
+    );
+  }
+  await batch.commit();
+  return pending.length;
 }
 
 export async function cancelPendingFollowUps(conversationId: string): Promise<number> {
