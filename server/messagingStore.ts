@@ -1,0 +1,389 @@
+import { createHash, randomUUID } from "node:crypto";
+import { adminDb } from "./firebaseAdmin";
+import type {
+  ChannelConnectionStatus,
+  Conversation,
+  ConversationMessage,
+  MessageChannel,
+  MessageDirection,
+  MessageStatus,
+  OutboundJob,
+  OutboundJobKind,
+  OutboundJobStatus,
+} from "../src/messaging/types";
+
+const conversations = adminDb.collection("conversations");
+const channelConnections = adminDb.collection("channelConnections");
+const outboundJobs = adminDb.collection("outboundJobs");
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function digest(value: string): string {
+  return createHash("sha256").update(value).digest("hex").slice(0, 40);
+}
+
+function stableId(prefix: string, value: string): string {
+  return prefix + "_" + digest(value);
+}
+
+function conversationIdFor(leadId: string, channel: MessageChannel): string {
+  return stableId("conv", leadId + ":" + channel);
+}
+
+function asConversation(id: string, data: Record<string, any>): Conversation {
+  return { ...data, id } as Conversation;
+}
+
+function asMessage(id: string, data: Record<string, any>): ConversationMessage {
+  return { ...data, id } as ConversationMessage;
+}
+
+function asJob(id: string, data: Record<string, any>): OutboundJob {
+  return { ...data, id } as OutboundJob;
+}
+
+export async function ensureConversation(input: {
+  leadId: string;
+  channel: MessageChannel;
+  externalThreadId?: string;
+}): Promise<Conversation> {
+  const id = conversationIdFor(input.leadId, input.channel);
+  const ref = conversations.doc(id);
+  const now = nowIso();
+
+  return adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (snapshot.exists) {
+      const current = asConversation(snapshot.id, snapshot.data() || {});
+      const patch: Partial<Conversation> = { updatedAt: now };
+      if (input.externalThreadId) patch.externalThreadId = input.externalThreadId;
+      transaction.set(ref, patch, { merge: true });
+      return { ...current, ...patch };
+    }
+
+    const conversation: Conversation = {
+      id,
+      leadId: input.leadId,
+      channel: input.channel,
+      status: "open",
+      externalThreadId: input.externalThreadId,
+      unreadCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    transaction.set(ref, conversation);
+    return conversation;
+  });
+}
+
+export async function getConversation(id: string): Promise<Conversation | null> {
+  const snapshot = await conversations.doc(id).get();
+  return snapshot.exists ? asConversation(snapshot.id, snapshot.data() || {}) : null;
+}
+
+export async function listConversations(input: {
+  limit?: number;
+  channel?: MessageChannel;
+  status?: Conversation["status"];
+} = {}): Promise<Conversation[]> {
+  const limit = Math.max(1, Math.min(input.limit || 50, 100));
+  const snapshot = await conversations.orderBy("updatedAt", "desc").limit(Math.min(300, limit * 4)).get();
+  return snapshot.docs
+    .map((doc) => asConversation(doc.id, doc.data()))
+    .filter((item) => !input.channel || item.channel === input.channel)
+    .filter((item) => !input.status || item.status === input.status)
+    .slice(0, limit);
+}
+
+export async function listMessages(conversationId: string, limit = 100): Promise<ConversationMessage[]> {
+  const safeLimit = Math.max(1, Math.min(limit, 200));
+  const snapshot = await conversations
+    .doc(conversationId)
+    .collection("messages")
+    .orderBy("createdAt", "desc")
+    .limit(safeLimit)
+    .get();
+  return snapshot.docs.map((doc) => asMessage(doc.id, doc.data())).reverse();
+}
+
+export async function appendMessage(input: {
+  conversationId: string;
+  direction: MessageDirection;
+  status: MessageStatus;
+  text: string;
+  externalMessageId?: string;
+  actor?: ConversationMessage["actor"];
+  createdAt?: string;
+  errorCode?: string;
+  errorMessage?: string;
+}): Promise<{ message: ConversationMessage; duplicate: boolean }> {
+  const conversationRef = conversations.doc(input.conversationId);
+  const now = nowIso();
+  const messageKey = input.externalMessageId
+    ? "external:" + input.externalMessageId
+    : "local:" + randomUUID();
+  const messageId = stableId("msg", messageKey);
+  const messageRef = conversationRef.collection("messages").doc(messageId);
+
+  return adminDb.runTransaction(async (transaction) => {
+    const [conversationSnapshot, messageSnapshot] = await Promise.all([
+      transaction.get(conversationRef),
+      transaction.get(messageRef),
+    ]);
+    if (!conversationSnapshot.exists) throw new Error("Conversation not found.");
+    if (messageSnapshot.exists) {
+      return { message: asMessage(messageSnapshot.id, messageSnapshot.data() || {}), duplicate: true };
+    }
+
+    const conversation = asConversation(conversationSnapshot.id, conversationSnapshot.data() || {});
+    const createdAt = input.createdAt || now;
+    const message: ConversationMessage = {
+      id: messageId,
+      conversationId: input.conversationId,
+      leadId: conversation.leadId,
+      channel: conversation.channel,
+      direction: input.direction,
+      status: input.status,
+      text: input.text,
+      externalMessageId: input.externalMessageId,
+      actor: input.actor,
+      createdAt,
+      receivedAt: input.direction === "inbound" ? createdAt : undefined,
+      sentAt: input.direction === "outbound" && input.status === "sent" ? createdAt : undefined,
+      errorCode: input.errorCode,
+      errorMessage: input.errorMessage,
+    };
+
+    const patch: Partial<Conversation> = {
+      lastMessageAt: createdAt,
+      updatedAt: now,
+      status: input.direction === "inbound" ? "open" : conversation.status,
+      unreadCount: input.direction === "inbound" ? (conversation.unreadCount || 0) + 1 : conversation.unreadCount || 0,
+    };
+    if (input.direction === "inbound") patch.lastInboundAt = createdAt;
+    if (input.direction === "outbound" && input.status === "sent") {
+      patch.lastOutboundAt = createdAt;
+      patch.status = "waiting_reply";
+    }
+
+    transaction.set(messageRef, message);
+    transaction.set(conversationRef, patch, { merge: true });
+    return { message, duplicate: false };
+  });
+}
+
+export async function markConversationRead(conversationId: string): Promise<void> {
+  await conversations.doc(conversationId).set({ unreadCount: 0, updatedAt: nowIso() }, { merge: true });
+}
+
+export async function enqueueOutbound(input: {
+  conversationId: string;
+  kind: OutboundJobKind;
+  text: string;
+  scheduledAt?: string;
+  idempotencyKey: string;
+  actor?: "paulo" | "ai" | "system";
+}): Promise<{ job: OutboundJob; duplicate: boolean }> {
+  if (!input.text.trim()) throw new Error("Outbound message text is required.");
+  if (!input.idempotencyKey.trim()) throw new Error("Idempotency key is required.");
+  const conversationRef = conversations.doc(input.conversationId);
+  const jobId = stableId("job", input.idempotencyKey);
+  const messageId = stableId("msg", "queued:" + input.idempotencyKey);
+  const jobRef = outboundJobs.doc(jobId);
+  const messageRef = conversationRef.collection("messages").doc(messageId);
+  const now = nowIso();
+
+  return adminDb.runTransaction(async (transaction) => {
+    const [conversationSnapshot, jobSnapshot] = await Promise.all([
+      transaction.get(conversationRef),
+      transaction.get(jobRef),
+    ]);
+    if (!conversationSnapshot.exists) throw new Error("Conversation not found.");
+    if (jobSnapshot.exists) {
+      return { job: asJob(jobSnapshot.id, jobSnapshot.data() || {}), duplicate: true };
+    }
+
+    const conversation = asConversation(conversationSnapshot.id, conversationSnapshot.data() || {});
+    if (conversation.status === "paused" || conversation.status === "closed") {
+      throw new Error("Conversation is paused or closed.");
+    }
+
+    const job: OutboundJob = {
+      id: jobId,
+      conversationId: input.conversationId,
+      leadId: conversation.leadId,
+      channel: conversation.channel,
+      kind: input.kind,
+      status: "pending",
+      messageId,
+      text: input.text.trim(),
+      scheduledAt: input.scheduledAt || now,
+      idempotencyKey: digest(input.idempotencyKey),
+      attemptCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const message: ConversationMessage = {
+      id: messageId,
+      conversationId: input.conversationId,
+      leadId: conversation.leadId,
+      channel: conversation.channel,
+      direction: "outbound",
+      status: "queued",
+      text: input.text.trim(),
+      actor: input.actor || "system",
+      queuedAt: now,
+      createdAt: now,
+    };
+
+    transaction.set(jobRef, job);
+    transaction.set(messageRef, message);
+    transaction.set(conversationRef, { updatedAt: now }, { merge: true });
+    return { job, duplicate: false };
+  });
+}
+
+export async function claimDueOutboundJobs(input: {
+  workerId: string;
+  limit?: number;
+  now?: string;
+}): Promise<OutboundJob[]> {
+  const now = input.now || nowIso();
+  const limit = Math.max(1, Math.min(input.limit || 10, 25));
+  const snapshot = await outboundJobs.where("status", "==", "pending").orderBy("scheduledAt", "asc").limit(100).get();
+  const due = snapshot.docs
+    .map((doc) => asJob(doc.id, doc.data()))
+    .filter((job) => job.status === "pending" && job.scheduledAt <= now)
+    .slice(0, limit);
+
+  const claimed: OutboundJob[] = [];
+  for (const candidate of due) {
+    const ref = outboundJobs.doc(candidate.id);
+    const next = await adminDb.runTransaction(async (transaction) => {
+      const currentSnapshot = await transaction.get(ref);
+      if (!currentSnapshot.exists) return null;
+      const current = asJob(currentSnapshot.id, currentSnapshot.data() || {});
+      if (current.status !== "pending" || current.scheduledAt > now) return null;
+      const updated: OutboundJob = {
+        ...current,
+        status: "claimed",
+        workerId: input.workerId,
+        claimedAt: now,
+        attemptCount: current.attemptCount + 1,
+        updatedAt: now,
+      };
+      transaction.set(ref, updated);
+      return updated;
+    });
+    if (next) claimed.push(next);
+  }
+  return claimed;
+}
+
+export async function finishOutboundJob(input: {
+  jobId: string;
+  workerId: string;
+  outcome: "sent" | "failed" | "unknown";
+  externalMessageId?: string;
+  errorCode?: string;
+  errorMessage?: string;
+}): Promise<OutboundJob> {
+  const jobRef = outboundJobs.doc(input.jobId);
+  const now = nowIso();
+
+  return adminDb.runTransaction(async (transaction) => {
+    const jobSnapshot = await transaction.get(jobRef);
+    if (!jobSnapshot.exists) throw new Error("Outbound job not found.");
+    const current = asJob(jobSnapshot.id, jobSnapshot.data() || {});
+    if (current.status !== "claimed" || current.workerId !== input.workerId) {
+      throw new Error("Outbound job is not claimed by this worker.");
+    }
+
+    const conversationRef = conversations.doc(current.conversationId);
+    const messageRef = conversationRef.collection("messages").doc(current.messageId);
+    const conversationSnapshot = await transaction.get(conversationRef);
+    const messageSnapshot = await transaction.get(messageRef);
+    const status: OutboundJobStatus = input.outcome;
+    const updated: OutboundJob = {
+      ...current,
+      status,
+      externalMessageId: input.externalMessageId,
+      errorCode: input.errorCode,
+      errorMessage: input.errorMessage,
+      finishedAt: input.outcome === "unknown" ? undefined : now,
+      updatedAt: now,
+    };
+
+    transaction.set(jobRef, updated);
+    if (messageSnapshot.exists) {
+      transaction.set(messageRef, {
+        status: input.outcome,
+        externalMessageId: input.externalMessageId,
+        sentAt: input.outcome === "sent" ? now : undefined,
+        errorCode: input.errorCode,
+        errorMessage: input.errorMessage,
+      }, { merge: true });
+    }
+    if (conversationSnapshot.exists) {
+      const patch: Partial<Conversation> = { updatedAt: now };
+      if (input.outcome === "sent") {
+        patch.lastMessageAt = now;
+        patch.lastOutboundAt = now;
+        patch.status = "waiting_reply";
+      }
+      if (input.outcome === "unknown") patch.status = "needs_human";
+      transaction.set(conversationRef, patch, { merge: true });
+    }
+    return updated;
+  });
+}
+
+export async function cancelPendingFollowUps(conversationId: string): Promise<number> {
+  const snapshot = await outboundJobs.where("conversationId", "==", conversationId).get();
+  const pending = snapshot.docs.filter((doc) => {
+    const job = doc.data() as OutboundJob;
+    return job.status === "pending" && job.kind.startsWith("follow_up_");
+  });
+  if (pending.length === 0) return 0;
+
+  const now = nowIso();
+  const batch = adminDb.batch();
+  for (const doc of pending) {
+    const job = doc.data() as OutboundJob;
+    batch.set(doc.ref, { status: "cancelled", updatedAt: now, finishedAt: now }, { merge: true });
+    batch.set(
+      conversations.doc(conversationId).collection("messages").doc(job.messageId),
+      { status: "cancelled", errorCode: "FOLLOW_UP_CANCELLED", errorMessage: "Lead respondeu antes do follow-up." },
+      { merge: true },
+    );
+  }
+  await batch.commit();
+  return pending.length;
+}
+
+export async function updateChannelConnection(input: {
+  channel: MessageChannel;
+  status: ChannelConnectionStatus["status"];
+  lastErrorCode?: string;
+  lastErrorMessage?: string;
+  lastHeartbeatAt?: string;
+}): Promise<ChannelConnectionStatus> {
+  const now = nowIso();
+  const value: ChannelConnectionStatus = {
+    channel: input.channel,
+    status: input.status,
+    lastHeartbeatAt: input.lastHeartbeatAt,
+    lastErrorCode: input.lastErrorCode,
+    lastErrorMessage: input.lastErrorMessage,
+    updatedAt: now,
+  };
+  await channelConnections.doc(input.channel).set(value, { merge: true });
+  return value;
+}
+
+export async function getChannelConnectionStatuses(): Promise<ChannelConnectionStatus[]> {
+  const snapshot = await channelConnections.get();
+  return snapshot.docs.map((doc) => ({ ...doc.data(), channel: doc.id } as ChannelConnectionStatus));
+}
