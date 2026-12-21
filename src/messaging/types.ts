@@ -115,6 +115,8 @@ export interface UnmatchedInboundMessage {
   channel: MessageChannel;
   profileUsername: string;
   accountId?: string;
+  senderUsername?: string;
+  senderName?: string;
   externalParticipantId: string;
   externalMessageId: string;
   deliveryId?: string;
