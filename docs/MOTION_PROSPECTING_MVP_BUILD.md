@@ -44,10 +44,14 @@ Branch: `codex/motion-prospecting-mvp`
 - Added a visible local Chromium worker with separate Instagram/Facebook page handling, manual login, channel heartbeats, configurable pacing, and no automatic retry for uncertain delivery.
 - Added a local daily cap (default 30 confirmed sends) and minimum spacing (default 60 seconds). These are operating limits, not a guarantee against platform restrictions.
 - The profile directory and worker secret stay outside Git; no social login has been performed by this branch.
-- The inbox API accepts inbound messages, updates the lead, and cancels pending follow-ups. The visible browser worker does not yet discover incoming messages by itself, so this path currently depends on an inbound event reaching the API.
-- An initial message can carry two personalized follow-up texts. After confirmed delivery, they are scheduled for +24 hours and +72 hours from that delivery (24 hours between follow-ups); a received message cancels pending follow-ups.
+- Added an Upload-Post `dm_received` webhook receiver for Instagram and Facebook. It verifies the signed raw request and timestamp, ignores unrelated events, and deduplicates repeated message deliveries.
+- A reply from a participant already linked to a CRM conversation is recorded automatically, moves an early-stage lead to **Respondeu**, cancels pending follow-ups, and writes an activity entry.
+- If the participant is unknown, the message is stored in **Mensagens sem lead vinculado** in the Inbox. Paulo can link it to a CRM lead; that first link saves the external participant ID so later replies from that account attach automatically.
+- Instagram can also be matched by exact username when `UPLOAD_POST_API_KEY` is configured. Facebook names are not used for automatic matching because display names are not a reliable identity key.
+- An initial message can carry two personalized follow-up texts. After confirmed delivery, they are scheduled for +24 hours and +72 hours from that delivery; a received message cancels pending follow-ups.
 - After 7 days without an inbound reply, conversation maintenance closes the thread, cancels any still-pending follow-ups, archives the lead, and records the reason in the CRM activity history. Maintenance runs from the local worker and as a catch-up when the Inbox is opened.
-- Because automatic inbound capture is not implemented yet, do not enable unattended follow-up sending for real prospects: replies made outside the CRM might not cancel the queue. This is a built flow, not a production-ready cadence.
+- The receiver is implemented, but is not active yet: the app needs a public HTTPS URL, an Upload-Post subscription for `dm_received`, and server secrets for the signing secret and path token. No subscription has been created and no live message has been processed by this app.
+- Until the deployed receiver is connected and verified with a controlled inbound message on each channel, do not use unattended follow-ups for real prospects. A reply that never reaches the webhook cannot cancel the queue.
 - AI-assisted personalization and automated reply rules are still pending. Manual replies can be queued from the Inbox.
 - No controlled live send or platform login has been performed. The worker remains experimental and needs a one-channel pilot before normal use.
 
