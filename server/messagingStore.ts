@@ -85,6 +85,7 @@ export async function ensureConversation(input: {
       channel: input.channel,
       status: "open",
       externalThreadId: input.externalThreadId,
+      externalParticipantId: input.externalParticipantId,
       unreadCount: 0,
       createdAt: now,
       updatedAt: now,
