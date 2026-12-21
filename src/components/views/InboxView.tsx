@@ -17,6 +17,7 @@ import type {
   Conversation,
   ConversationMessage,
   MessageChannel,
+  UnmatchedInboundMessage,
 } from "../../messaging/types";
 import { api } from "../../services/api";
 
@@ -62,6 +63,10 @@ function messageStatusLabel(status: ConversationMessage["status"]): string {
 export const InboxView: React.FC = () => {
   const [conversations, setConversations] = useState<InboxRow[]>([]);
   const [connections, setConnections] = useState<ChannelConnectionStatus[]>([]);
+  const [unmatchedMessages, setUnmatchedMessages] = useState<UnmatchedInboundMessage[]>([]);
+  const [linkableLeads, setLinkableLeads] = useState<Lead[]>([]);
+  const [linkLeadByMessage, setLinkLeadByMessage] = useState<Record<string, string>>({});
+  const [linkingMessageId, setLinkingMessageId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<InboxFilter>("all");
@@ -79,9 +84,14 @@ export const InboxView: React.FC = () => {
 
   const refreshInbox = useCallback(async () => {
     try {
-      const [rows, statuses] = await Promise.all([api.getInbox(), api.getMessagingStatus()]);
+      const [rows, statuses, unmatched] = await Promise.all([
+        api.getInbox(),
+        api.getMessagingStatus(),
+        api.getUnmatchedInboundMessages(),
+      ]);
       setConversations(rows);
       setConnections(statuses);
+      setUnmatchedMessages(unmatched);
       setSelectedId((current) => current && rows.some((item) => item.id === current) ? current : rows[0]?.id || null);
       setError("");
     } catch (err: any) {
@@ -128,6 +138,15 @@ export const InboxView: React.FC = () => {
     };
   }, [selectedId]);
 
+  useEffect(() => {
+    if (unmatchedMessages.length === 0 || linkableLeads.length > 0) return;
+    let active = true;
+    api.getLeads({ isArchived: false })
+      .then((leads) => { if (active) setLinkableLeads(leads); })
+      .catch((err: any) => { if (active) setError(err?.message || "Não foi possível carregar os leads para vincular."); });
+    return () => { active = false; };
+  }, [unmatchedMessages.length, linkableLeads.length]);
+
   const visibleConversations = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("pt-BR");
     return conversations.filter((item) => {
@@ -141,6 +160,27 @@ export const InboxView: React.FC = () => {
 
   const connectionFor = (channel: MessageChannel) => connections.find((item) => item.channel === channel);
   const unreadTotal = conversations.reduce((sum, item) => sum + (item.unreadCount || 0), 0);
+
+  const linkInboundMessage = async (messageId: string) => {
+    const leadId = linkLeadByMessage[messageId];
+    if (!leadId || linkingMessageId) return;
+    setLinkingMessageId(messageId);
+    setError("");
+    try {
+      await api.linkUnmatchedInboundMessage(messageId, leadId);
+      setUnmatchedMessages((current) => current.filter((item) => item.id !== messageId));
+      setLinkLeadByMessage((current) => {
+        const next = { ...current };
+        delete next[messageId];
+        return next;
+      });
+      void refreshInbox();
+    } catch (err: any) {
+      setError(err?.message || "Não foi possível vincular a mensagem ao lead.");
+    } finally {
+      setLinkingMessageId(null);
+    }
+  };
 
   const sendReply = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -229,6 +269,55 @@ export const InboxView: React.FC = () => {
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /> {error}
         </div>
+      )}
+
+      {unmatchedMessages.length > 0 && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-amber-950">Mensagens sem lead vinculado</h2>
+              <p className="mt-1 text-xs text-amber-900/75">Vincule o primeiro contato recebido. As próximas mensagens desse perfil serão reconhecidas automaticamente.</p>
+            </div>
+            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">{unmatchedMessages.length}</span>
+          </div>
+          <div className="mt-3 grid gap-2">
+            {unmatchedMessages.map((item) => (
+              <div key={item.id} className="grid gap-3 rounded-xl border border-amber-200 bg-white p-3 md:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)_auto] md:items-center">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    {item.channel === "instagram" ? <Instagram className="h-3.5 w-3.5 text-fuchsia-600" /> : <Facebook className="h-3.5 w-3.5 text-blue-600" />}
+                    {item.channel === "instagram" ? "Instagram" : "Facebook"}
+                    <span>·</span>
+                    {new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(item.createdAt))}
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">{item.text}</p>
+                </div>
+                <select
+                  value={linkLeadByMessage[item.id] || ""}
+                  onChange={(event) => setLinkLeadByMessage((current) => ({ ...current, [item.id]: event.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400"
+                  aria-label="Selecione o lead desta mensagem"
+                >
+                  <option value="">Selecione o lead</option>
+                  {linkableLeads.map((lead) => (
+                    <option key={lead.id} value={lead.id}>
+                      {lead.companyName || lead.customerData?.company || lead.temporaryLabel || lead.profileData?.fullName || lead.instagramUsernameNormalized || lead.id}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void linkInboundMessage(item.id)}
+                  disabled={!linkLeadByMessage[item.id] || linkingMessageId === item.id}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {linkingMessageId === item.id ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}
+                  Vincular lead
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       <div className="grid min-h-[560px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:grid-cols-[350px_minmax(0,1fr)]">
