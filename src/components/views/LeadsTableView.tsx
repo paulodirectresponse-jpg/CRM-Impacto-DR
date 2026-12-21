@@ -78,10 +78,13 @@ export const LeadsTableView: React.FC = () => {
     if (search.trim()) {
       const q = search.toLowerCase();
       const matchInsta = lead.instagramUsernameNormalized?.toLowerCase().includes(q);
+      const matchFacebook = lead.facebookUrl?.toLowerCase().includes(q);
+      const matchWebsite = lead.websiteUrl?.toLowerCase().includes(q);
+      const matchCompany = lead.companyName?.toLowerCase().includes(q);
       const matchLabel = lead.temporaryLabel?.toLowerCase().includes(q);
       const matchNotes = lead.notes?.toLowerCase().includes(q);
       const matchCampaign = lead.paidCampaign?.toLowerCase().includes(q);
-      if (!matchInsta && !matchLabel && !matchNotes && !matchCampaign) return false;
+      if (!matchInsta && !matchFacebook && !matchWebsite && !matchCompany && !matchLabel && !matchNotes && !matchCampaign) return false;
     }
 
     // Status
@@ -326,24 +329,24 @@ export const LeadsTableView: React.FC = () => {
                       onClick={() => openLeadDetails(lead.id)}
                       className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                     >
-                      {/* Instagram / ID */}
+                      {/* Company / Social profile */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
                           <div className="font-bold text-slate-900 flex items-center gap-1.5">
                             {lead.instagramUsernameNormalized ? (
                               <span>@{lead.instagramUsernameNormalized}</span>
                             ) : (
-                              <span>{lead.temporaryLabel}</span>
+                              <span>{lead.companyName || lead.temporaryLabel || lead.facebookUrl || "Lead sem nome"}</span>
                             )}
                           </div>
-                          {lead.instagramUrl && (
+                          {(lead.instagramUrl || lead.facebookUrl || lead.websiteUrl) && (
                             <a
-                              href={lead.instagramUrl}
+                              href={lead.instagramUrl || lead.facebookUrl || lead.websiteUrl}
                               target="_blank"
                               rel="noreferrer"
                               onClick={(e) => e.stopPropagation()}
                               className="text-slate-400 hover:text-indigo-600 p-0.5"
-                              title="Abrir no Instagram"
+                              title={lead.instagramUrl ? "Abrir no Instagram" : lead.facebookUrl ? "Abrir no Facebook" : "Abrir site da empresa"}
                             >
                               <ExternalLink className="w-3 h-3" />
                             </a>
