@@ -331,6 +331,7 @@ export interface LossReason {
 
 export interface AppSettings {
   aiEnabled: boolean;
+  aiAutoReplyEnabled?: boolean;
   geminiModel: string;
   openaiModel?: string;
   authorizedEmails: string[];
