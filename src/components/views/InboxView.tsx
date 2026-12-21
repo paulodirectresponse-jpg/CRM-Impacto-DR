@@ -220,7 +220,7 @@ export const InboxView: React.FC = () => {
       const suggestion = await api.suggestInboxReply(selected.id);
       setAiSuggestion(suggestion);
       setAiSuggestionMessageId(messages[messages.length - 1]?.id || null);
-      if (suggestion.action === "draft") setDraft(suggestion.replyText);
+      if (suggestion.action === "draft" || suggestion.action === "auto_reply") setDraft(suggestion.replyText);
     } catch (err: any) {
       setError(err?.message || "Não foi possível gerar a sugestão da IA.");
     } finally {
@@ -447,6 +447,9 @@ export const InboxView: React.FC = () => {
                 <div className="min-w-0">
                   <h2 className="truncate font-bold text-slate-900">{leadTitle(selected)}</h2>
                   <p className="mt-0.5 text-xs text-slate-500">{selected.channel === "instagram" ? "Instagram" : "Facebook"} · {selected.lead?.instagramUsernameNormalized ? "@" + selected.lead.instagramUsernameNormalized : "Lead vinculado ao CRM"}</p>
+                  {selected.status === "needs_human" && selected.aiHandoffReason && (
+                    <p className="mt-1 max-w-2xl text-xs leading-relaxed text-amber-700">{selected.aiHandoffReason}</p>
+                  )}
                 </div>
                 <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{selected.status === "needs_human" ? "Atenção necessária" : selected.status === "waiting_reply" ? "Aguardando resposta" : selected.status === "paused" ? "Pausada" : "Ativa"}</span>
               </div>
@@ -474,7 +477,7 @@ export const InboxView: React.FC = () => {
                 {aiSuggestion && (
                   <div className={aiSuggestion.action === "draft" ? "mb-3 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs text-indigo-950" : "mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950"}>
                     <div className="font-bold">
-                      {aiSuggestion.action === "draft"
+                      {aiSuggestion.action === "draft" || aiSuggestion.action === "auto_reply"
                         ? "Sugestão de resposta · revise antes de enviar"
                         : aiSuggestion.action === "no_reply"
                           ? "A IA recomenda não responder"
