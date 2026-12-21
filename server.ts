@@ -1,5 +1,20 @@
 import express, { Request, Response, NextFunction } from "express";
 import path from "path";
+import { timingSafeEqual } from "node:crypto";
+import {
+  appendMessage,
+  cancelPendingFollowUps,
+  claimDueOutboundJobs,
+  enqueueOutbound,
+  ensureConversation,
+  finishOutboundJob,
+  getChannelConnectionStatuses,
+  getConversation,
+  listConversations,
+  listMessages,
+  markConversationRead,
+} from "./server/messagingStore";
+import type { ConversationStatus, MessageChannel, OutboundJobKind } from "./src/messaging/types";
 import { createServer as createViteServer } from "vite";
 import { store } from "./server/store";
 import { adminAuth } from "./server/firebaseAdmin";
@@ -96,6 +111,186 @@ async function startServer() {
       });
     }
   };
+
+  const requireMessagingWorker = (req: Request, res: Response, next: NextFunction) => {
+    const expected = process.env.MESSAGING_WORKER_TOKEN || "";
+    const authorization = req.headers.authorization || "";
+    const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    if (!expected) {
+      return res.status(503).json({ error: "Worker de mensageria não configurado.", code: "WORKER_NOT_CONFIGURED" });
+    }
+    const expectedBytes = Buffer.from(expected);
+    const suppliedBytes = Buffer.from(supplied);
+    if (expectedBytes.length !== suppliedBytes.length || !timingSafeEqual(expectedBytes, suppliedBytes)) {
+      return res.status(401).json({ error: "Credencial do worker inválida.", code: "WORKER_UNAUTHORIZED" });
+    }
+    next();
+  };
+
+  const isMessageChannel = (value: unknown): value is MessageChannel =>
+    value === "instagram" || value === "facebook";
+
+  const isOutboundJobKind = (value: unknown): value is OutboundJobKind =>
+    value === "initial" || value === "follow_up_24h" || value === "follow_up_48h" || value === "reply";
+
+  // --- INBOX & OUTBOUND QUEUE ---
+  app.get("/api/inbox", requireAuth, async (req, res) => {
+    try {
+      const channel = req.query.channel;
+      if (channel !== undefined && !isMessageChannel(channel)) {
+        return res.status(400).json({ error: "Canal inválido.", code: "VALIDATION_ERROR" });
+      }
+      const status = req.query.status as ConversationStatus | undefined;
+      const conversations = await listConversations({
+        limit: Number(req.query.limit) || 50,
+        channel: channel as MessageChannel | undefined,
+        status,
+      });
+      res.json(conversations.map((conversation) => ({
+        ...conversation,
+        lead: store.getLeadById(conversation.leadId) || null,
+      })));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "INBOX_READ_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.post("/api/leads/:id/conversations/:channel", requireAuth, async (req, res) => {
+    try {
+      if (!isMessageChannel(req.params.channel)) {
+        return res.status(400).json({ error: "Canal inválido.", code: "VALIDATION_ERROR" });
+      }
+      const lead = store.getLeadById(req.params.id);
+      if (!lead) return res.status(404).json({ error: "Lead não encontrado.", code: "NOT_FOUND" });
+      const conversation = await ensureConversation({
+        leadId: lead.id,
+        channel: req.params.channel,
+        externalThreadId: typeof req.body?.externalThreadId === "string" ? req.body.externalThreadId : undefined,
+      });
+      res.status(201).json(conversation);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "CONVERSATION_CREATE_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.get("/api/inbox/:conversationId/messages", requireAuth, async (req, res) => {
+    try {
+      const conversation = await getConversation(req.params.conversationId);
+      if (!conversation) return res.status(404).json({ error: "Conversa não encontrada.", code: "NOT_FOUND" });
+      const messages = await listMessages(conversation.id, Number(req.query.limit) || 100);
+      res.json(messages);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "MESSAGE_READ_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.patch("/api/inbox/:conversationId/read", requireAuth, async (req, res) => {
+    try {
+      const conversation = await getConversation(req.params.conversationId);
+      if (!conversation) return res.status(404).json({ error: "Conversa não encontrada.", code: "NOT_FOUND" });
+      await markConversationRead(conversation.id);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "CONVERSATION_UPDATE_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.post("/api/inbox/:conversationId/messages", requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const conversation = await getConversation(req.params.conversationId);
+      if (!conversation) return res.status(404).json({ error: "Conversa não encontrada.", code: "NOT_FOUND" });
+      const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+      const idempotencyKey = typeof req.body?.idempotencyKey === "string" ? req.body.idempotencyKey.trim() : "";
+      const kind = req.body?.kind;
+      if (!text || !idempotencyKey || !isOutboundJobKind(kind)) {
+        return res.status(400).json({ error: "Texto, tipo e chave idempotente são obrigatórios.", code: "VALIDATION_ERROR" });
+      }
+      const scheduledAt = req.body?.scheduledAt;
+      if (scheduledAt && (typeof scheduledAt !== "string" || Number.isNaN(Date.parse(scheduledAt)))) {
+        return res.status(400).json({ error: "Data de envio inválida.", code: "VALIDATION_ERROR" });
+      }
+      const queued = await enqueueOutbound({
+        conversationId: conversation.id,
+        kind,
+        text,
+        idempotencyKey,
+        scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
+        actor: req.body?.actor === "ai" ? "ai" : req.user?.uid ? "paulo" : "system",
+      });
+      res.status(202).json(queued);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message, code: "OUTBOUND_QUEUE_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.get("/api/integrations/messaging/status", requireAuth, async (_req, res) => {
+    try {
+      res.json(await getChannelConnectionStatuses());
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "CHANNEL_STATUS_FAILED" });
+    }
+  });
+
+  // Worker-only endpoints. MESSAGING_WORKER_TOKEN belongs in the runtime secret store.
+  app.post("/api/internal/messaging/inbound", requireMessagingWorker, async (req, res) => {
+    try {
+      const { leadId, channel, externalThreadId, externalMessageId, text, createdAt } = req.body || {};
+      if (!leadId || !isMessageChannel(channel) || !externalThreadId || !externalMessageId || typeof text !== "string") {
+        return res.status(400).json({ error: "Evento de mensagem incompleto.", code: "VALIDATION_ERROR" });
+      }
+      const lead = store.getLeadById(String(leadId));
+      if (!lead) return res.status(404).json({ error: "Lead não encontrado.", code: "NOT_FOUND" });
+      const conversation = await ensureConversation({
+        leadId: lead.id,
+        channel,
+        externalThreadId: String(externalThreadId),
+      });
+      const result = await appendMessage({
+        conversationId: conversation.id,
+        direction: "inbound",
+        status: "received",
+        text,
+        externalMessageId: String(externalMessageId),
+        actor: "lead",
+        createdAt: typeof createdAt === "string" && !Number.isNaN(Date.parse(createdAt)) ? new Date(createdAt).toISOString() : undefined,
+      });
+      const cancelledFollowUps = await cancelPendingFollowUps(conversation.id);
+      res.status(result.duplicate ? 200 : 201).json({ ...result, cancelledFollowUps });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "INBOUND_MESSAGE_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.post("/api/internal/messaging/claim", requireMessagingWorker, async (req, res) => {
+    try {
+      const workerId = typeof req.body?.workerId === "string" ? req.body.workerId.trim() : "";
+      if (!workerId) return res.status(400).json({ error: "Identificador do worker obrigatório.", code: "VALIDATION_ERROR" });
+      const jobs = await claimDueOutboundJobs({ workerId, limit: Number(req.body?.limit) || 10 });
+      res.json({ jobs });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "OUTBOUND_CLAIM_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.post("/api/internal/messaging/jobs/:jobId/finish", requireMessagingWorker, async (req, res) => {
+    try {
+      const { workerId, outcome, externalMessageId, errorCode, errorMessage } = req.body || {};
+      if (!workerId || !["sent", "failed", "unknown"].includes(outcome)) {
+        return res.status(400).json({ error: "Resultado do worker inválido.", code: "VALIDATION_ERROR" });
+      }
+      const job = await finishOutboundJob({
+        jobId: req.params.jobId,
+        workerId: String(workerId),
+        outcome,
+        externalMessageId: typeof externalMessageId === "string" ? externalMessageId : undefined,
+        errorCode: typeof errorCode === "string" ? errorCode : undefined,
+        errorMessage: typeof errorMessage === "string" ? errorMessage : undefined,
+      });
+      res.json(job);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "OUTBOUND_FINISH_FAILED", requestId: req.requestId });
+    }
+  });
 
   // --- AUTH & SESSION ---
   app.get("/api/auth/session", async (req: AuthenticatedRequest, res) => {
