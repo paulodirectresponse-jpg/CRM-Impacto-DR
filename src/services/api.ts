@@ -17,6 +17,7 @@ import {
   ImportBatch,
 } from "../types";
 import { auth } from "../lib/firebase";
+import type { ChannelConnectionStatus, Conversation, ConversationMessage, MessageChannel, OutboundJobKind } from "../messaging/types";
 
 const API_BASE = "/api";
 
@@ -591,6 +592,44 @@ export const api = {
     request<import("../types").ImportBatch>(`/import-batches/${id}/refresh`, {
       method: "POST",
     }),
+
+  // CRM Inbox & outbound messages
+  getInbox: (filters: { channel?: MessageChannel; status?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (filters.channel) params.set("channel", filters.channel);
+    if (filters.status) params.set("status", filters.status);
+    if (filters.limit) params.set("limit", String(filters.limit));
+    return request<Array<Conversation & { lead?: Lead | null }>>("/inbox?" + params.toString());
+  },
+
+  createConversation: (leadId: string, channel: MessageChannel) =>
+    request<Conversation>("/leads/" + encodeURIComponent(leadId) + "/conversations/" + channel, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  getConversationMessages: (conversationId: string, limit = 100) =>
+    request<ConversationMessage>("/inbox/" + encodeURIComponent(conversationId) + "/messages?limit=" + limit),
+
+  markConversationRead: (conversationId: string) =>
+    request<{ success: boolean }>("/inbox/" + encodeURIComponent(conversationId) + "/read", {
+      method: "PATCH",
+    }),
+
+  queueMessage: (conversationId: string, payload: {
+    text: string;
+    kind: OutboundJobKind;
+    idempotencyKey: string;
+    actor?: "paulo" | "ai" | "system";
+    scheduledAt?: string;
+  }) =>
+    request<{ job: import("../messaging/types").OutboundJob; duplicate: boolean }>("/inbox/" + encodeURIComponent(conversationId) + "/messages", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getMessagingStatus: () =>
+    request<ChannelConnectionStatus[]>("/integrations/messaging/status"),
 
   // Downloads & Exports
   downloadLeadsCsv: async () => {
