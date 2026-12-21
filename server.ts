@@ -245,16 +245,31 @@ async function startServer() {
         channel,
         externalThreadId: String(externalThreadId),
       });
+      const safeText = text.trim().slice(0, 5000);
+      if (!safeText) return res.status(400).json({ error: "Mensagem vazia.", code: "VALIDATION_ERROR" });
       const result = await appendMessage({
         conversationId: conversation.id,
         direction: "inbound",
         status: "received",
-        text,
+        text: safeText,
         externalMessageId: String(externalMessageId),
         actor: "lead",
         createdAt: typeof createdAt === "string" && !Number.isNaN(Date.parse(createdAt)) ? new Date(createdAt).toISOString() : undefined,
       });
       const cancelledFollowUps = await cancelPendingFollowUps(conversation.id);
+      if (!result.duplicate) {
+        const currentLead = store.getLeadById(lead.id);
+        if (currentLead && ["novo", "analisado", "contatado"].includes(currentLead.status)) {
+          await store.updateLead(currentLead.id, { status: "respondeu", expectedVersion: currentLead.version }, "Worker de Mensageria");
+        }
+        await store.logActivity({
+          leadId: lead.id,
+          type: "note_added",
+          title: "Mensagem recebida pelo CRM",
+          description: safeText,
+          performedBy: "Worker de Mensageria",
+        });
+      }
       res.status(result.duplicate ? 200 : 201).json({ ...result, cancelledFollowUps });
     } catch (err: any) {
       res.status(500).json({ error: err.message, code: "INBOUND_MESSAGE_FAILED", requestId: req.requestId });
@@ -286,6 +301,16 @@ async function startServer() {
         errorCode: typeof errorCode === "string" ? errorCode : undefined,
         errorMessage: typeof errorMessage === "string" ? errorMessage : undefined,
       });
+      if (outcome === "sent" && job.kind === "initial") {
+        const lead = store.getLeadById(job.leadId);
+        if (lead && (lead.status === "novo" || lead.status === "analisado")) {
+          await store.updateLead(
+            lead.id,
+            { status: "contatado", expectedVersion: lead.version, firstContactMessage: job.text },
+            "Worker de Mensageria",
+          );
+        }
+      }
       res.json(job);
     } catch (err: any) {
       res.status(500).json({ error: err.message, code: "OUTBOUND_FINISH_FAILED", requestId: req.requestId });
