@@ -16,6 +16,17 @@ const conversations = adminDb.collection("conversations");
 const channelConnections = adminDb.collection("channelConnections");
 const outboundJobs = adminDb.collection("outboundJobs");
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (value === undefined || value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return value;
+  if (Array.isArray(value)) return value.map((item) => stripUndefinedDeep(item)) as T;
+  const result: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (item !== undefined) result[key] = stripUndefinedDeep(item);
+  }
+  return result as T;
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -59,7 +70,7 @@ export async function ensureConversation(input: {
       const current = asConversation(snapshot.id, snapshot.data() || {});
       const patch: Partial<Conversation> = { updatedAt: now };
       if (input.externalThreadId) patch.externalThreadId = input.externalThreadId;
-      transaction.set(ref, patch, { merge: true });
+      transaction.set(ref, stripUndefinedDeep(patch), { merge: true });
       return { ...current, ...patch };
     }
 
@@ -73,7 +84,7 @@ export async function ensureConversation(input: {
       createdAt: now,
       updatedAt: now,
     };
-    transaction.set(ref, conversation);
+    transaction.set(ref, stripUndefinedDeep(conversation));
     return conversation;
   });
 }
@@ -168,7 +179,7 @@ export async function appendMessage(input: {
       patch.status = "waiting_reply";
     }
 
-    transaction.set(messageRef, message);
+    transaction.set(messageRef, stripUndefinedDeep(message));
     transaction.set(conversationRef, patch, { merge: true });
     return { message, duplicate: false };
   });
@@ -238,8 +249,8 @@ export async function enqueueOutbound(input: {
       createdAt: now,
     };
 
-    transaction.set(jobRef, job);
-    transaction.set(messageRef, message);
+    transaction.set(jobRef, stripUndefinedDeep(job));
+    transaction.set(messageRef, stripUndefinedDeep(message));
     transaction.set(conversationRef, { updatedAt: now }, { merge: true });
     return { job, duplicate: false };
   });
@@ -274,7 +285,7 @@ export async function claimDueOutboundJobs(input: {
         attemptCount: current.attemptCount + 1,
         updatedAt: now,
       };
-      transaction.set(ref, updated);
+      transaction.set(ref, stripUndefinedDeep(updated));
       return updated;
     });
     if (next) claimed.push(next);
@@ -316,15 +327,15 @@ export async function finishOutboundJob(input: {
       updatedAt: now,
     };
 
-    transaction.set(jobRef, updated);
+    transaction.set(jobRef, stripUndefinedDeep(updated));
     if (messageSnapshot.exists) {
-      transaction.set(messageRef, {
+      transaction.set(messageRef, stripUndefinedDeep({
         status: input.outcome,
         externalMessageId: input.externalMessageId,
         sentAt: input.outcome === "sent" ? now : undefined,
         errorCode: input.errorCode,
         errorMessage: input.errorMessage,
-      }, { merge: true });
+      }), { merge: true });
     }
     if (conversationSnapshot.exists) {
       const patch: Partial<Conversation> = { updatedAt: now };
@@ -379,7 +390,7 @@ export async function updateChannelConnection(input: {
     lastErrorMessage: input.lastErrorMessage,
     updatedAt: now,
   };
-  await channelConnections.doc(input.channel).set(value, { merge: true });
+  await channelConnections.doc(input.channel).set(stripUndefinedDeep(value), { merge: true });
   return value;
 }
 
