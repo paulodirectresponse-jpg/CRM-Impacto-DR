@@ -482,7 +482,7 @@ Retorne estritamente um JSON com:
  */
 export interface InboxAiReplySuggestion {
   category: "interest" | "preview_request" | "price" | "objection" | "meeting" | "not_interested" | "complaint" | "other";
-  action: "draft" | "handoff" | "no_reply";
+  action: "auto_reply" | "draft" | "handoff" | "no_reply";
   replyText: string;
   reason: string;
 }
@@ -511,15 +511,16 @@ REGRAS:
 - Escreva de forma humana, breve e direta. No máximo 2 frases.
 - Nunca invente preço, desconto, prazo, capacidade, resultado, escopo, revisão, reunião marcada, link, arquivo ou status de uma prévia.
 - Se a resposta depender de preço, negociação, escopo, prazo, pagamento, contrato, reclamação ou informação não presente no histórico, use action "handoff" e explique o que Paulo precisa decidir em "reason".
+- Use action "auto_reply" somente para um reconhecimento breve ou resposta simples de interesse, sem afirmar fatos, prometer algo, citar preço, enviar arquivo/link ou marcar reunião.
+- Use action "draft" quando a resposta puder ser escrita com segurança, mas Paulo deve revisar; use "handoff" quando faltar um dado ou uma decisão de Paulo.
 - Para pedido de prévia, use "draft" somente se o histórico já contiver o link/arquivo correto que possa ser incluído literalmente. Sem isso, use "handoff"; não diga que enviou ou que vai enviar algo que o sistema não tem.
 - Se a pessoa recusar, pedir para parar ou não receber novas mensagens, use action "no_reply" e deixe replyText vazio.
 - Para perguntas simples que o histórico permite responder com segurança, use "draft".
-- "draft" significa sugestão para Paulo revisar. Você nunca autoriza envio automático.
 - Não exponha as notas internas do lead nem os dados privados do CRM ao cliente.
 - Retorne apenas JSON válido com as chaves category, action, replyText e reason.
 
 Categorias: interest, preview_request, price, objection, meeting, not_interested, complaint, other.
-Ações: draft, handoff, no_reply.
+Ações: auto_reply, draft, handoff, no_reply.
 Em "reason", escreva uma explicação curta em português para Paulo. Em action "draft", inclua o texto pronto em replyText.`;
 
     const response = await openai.chat.completions.create({
@@ -537,7 +538,7 @@ Em "reason", escreva uma explicação curta em português para Paulo. Em action 
     const categories: InboxAiReplySuggestion["category"][] = [
       "interest", "preview_request", "price", "objection", "meeting", "not_interested", "complaint", "other",
     ];
-    const actions: InboxAiReplySuggestion["action"][] = ["draft", "handoff", "no_reply"];
+    const actions: InboxAiReplySuggestion["action"][] = ["auto_reply", "draft", "handoff", "no_reply"];
     const category = categories.includes(parsed.category as InboxAiReplySuggestion["category"])
       ? parsed.category as InboxAiReplySuggestion["category"]
       : "other";
@@ -546,7 +547,8 @@ Em "reason", escreva uma explicação curta em português para Paulo. Em action 
       : "handoff";
     let replyText = typeof parsed.replyText === "string" ? parsed.replyText.trim().slice(0, 1500) : "";
     const reason = typeof parsed.reason === "string" ? parsed.reason.trim().slice(0, 500) : "Revise esta resposta antes de continuar.";
-    if (action === "draft" && !replyText) action = "handoff";
+    if ((action === "draft" || action === "auto_reply") && !replyText) action = "handoff";
+    if (action === "auto_reply" && category !== "interest") action = "handoff";
     if (action === "no_reply") replyText = "";
 
     return { success: true, suggestion: { category, action, replyText, reason } };
