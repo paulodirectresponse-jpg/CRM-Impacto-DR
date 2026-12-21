@@ -262,6 +262,7 @@ export async function enqueueOutbound(input: {
 
 export async function claimDueOutboundJobs(input: {
   workerId: string;
+  channel?: MessageChannel;
   limit?: number;
   now?: string;
 }): Promise<OutboundJob[]> {
@@ -270,7 +271,7 @@ export async function claimDueOutboundJobs(input: {
   const snapshot = await outboundJobs.where("status", "==", "pending").orderBy("scheduledAt", "asc").limit(100).get();
   const due = snapshot.docs
     .map((doc) => asJob(doc.id, doc.data()))
-    .filter((job) => job.status === "pending" && job.scheduledAt <= now)
+    .filter((job) => job.status === "pending" && job.scheduledAt <= now && (!input.channel || job.channel === input.channel))
     .slice(0, limit);
 
   const claimed: OutboundJob[] = [];
