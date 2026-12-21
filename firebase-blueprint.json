@@ -99,6 +99,26 @@
         },
         "updatedAt": {
           "type": "string"
+        },
+        "facebookUrl": {
+          "type": "string",
+          "description": "Public Facebook profile or page URL used for prospecting"
+        },
+        "websiteUrl": {
+          "type": "string",
+          "description": "Company or SaaS website"
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Company or product name"
+        },
+        "primaryChannel": {
+          "type": "string",
+          "enum": [
+            "instagram",
+            "facebook"
+          ],
+          "description": "Preferred channel for the initial prospecting contact"
         }
       },
       "required": [
