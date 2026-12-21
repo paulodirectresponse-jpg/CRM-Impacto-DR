@@ -151,6 +151,10 @@ export const api = {
     instagramUsername?: string;
     temporaryLabel?: string;
     instagramUrl?: string;
+    facebookUrl?: string;
+    websiteUrl?: string;
+    companyName?: string;
+    primaryChannel?: import("../types").ProspectingChannel;
     manualClass: import("../types").OperationalClass;
     audienceId: string;
     scriptVersionId?: string;
