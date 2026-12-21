@@ -44,6 +44,7 @@ export interface Conversation {
   status: ConversationStatus;
   externalThreadId?: string;
   lastMessageAt?: string;
+  lastMessagePreview?: string;
   lastInboundAt?: string;
   lastOutboundAt?: string;
   unreadCount: number;
