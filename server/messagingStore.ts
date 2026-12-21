@@ -260,6 +260,48 @@ export async function enqueueOutbound(input: {
   });
 }
 
+async function markStaleClaimsUnknown(now: string): Promise<void> {
+  const staleBefore = new Date(new Date(now).getTime() - 15 * 60 * 1000).toISOString();
+  const snapshot = await outboundJobs.where("status", "==", "claimed").limit(100).get();
+  const stale = snapshot.docs
+    .map((doc) => asJob(doc.id, doc.data()))
+    .filter((job) => !!job.claimedAt && job.claimedAt < staleBefore);
+
+  for (const candidate of stale) {
+    await adminDb.runTransaction(async (transaction) => {
+      const jobRef = outboundJobs.doc(candidate.id);
+      const jobSnapshot = await transaction.get(jobRef);
+      if (!jobSnapshot.exists) return;
+      const current = asJob(jobSnapshot.id, jobSnapshot.data() || {});
+      if (current.status !== "claimed" || !current.claimedAt || current.claimedAt >= staleBefore) return;
+
+      const conversationRef = conversations.doc(current.conversationId);
+      const messageRef = conversationRef.collection("messages").doc(current.messageId);
+      const [conversationSnapshot, messageSnapshot] = await Promise.all([
+        transaction.get(conversationRef),
+        transaction.get(messageRef),
+      ]);
+      transaction.set(jobRef, {
+        status: "unknown",
+        errorCode: "WORKER_LOST",
+        errorMessage: "O worker parou após reivindicar o job. Verifique a conversa antes de reenviar.",
+        finishedAt: now,
+        updatedAt: now,
+      }, { merge: true });
+      if (messageSnapshot.exists) {
+        transaction.set(messageRef, {
+          status: "unknown",
+          errorCode: "WORKER_LOST",
+          errorMessage: "O envio pode ou não ter ocorrido. Não haverá reenvio automático.",
+        }, { merge: true });
+      }
+      if (conversationSnapshot.exists) {
+        transaction.set(conversationRef, { status: "needs_human", updatedAt: now }, { merge: true });
+      }
+    });
+  }
+}
+
 export async function claimDueOutboundJobs(input: {
   workerId: string;
   channel?: MessageChannel;
@@ -268,7 +310,8 @@ export async function claimDueOutboundJobs(input: {
 }): Promise<OutboundJob[]> {
   const now = input.now || nowIso();
   const limit = Math.max(1, Math.min(input.limit || 10, 25));
-  const snapshot = await outboundJobs.where("status", "==", "pending").orderBy("scheduledAt", "asc").limit(100).get();
+  await markStaleClaimsUnknown(now);
+  const snapshot = await outboundJobs.where("status", "==", "pending").orderBy("scheduledAt", "asc").limit(500).get();
   const due = snapshot.docs
     .map((doc) => asJob(doc.id, doc.data()))
     .filter((job) => job.status === "pending" && job.scheduledAt <= now && (!input.channel || job.channel === input.channel))
