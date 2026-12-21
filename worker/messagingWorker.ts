@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { chromium, type Page } from "playwright";
+import { chromium } from "playwright";
 import type { ClaimedOutboundJob, MessageChannel } from "../src/messaging/types";
 import { DeliveryError, MetaBrowserAdapter } from "./metaBrowserAdapter";
 
@@ -102,11 +102,6 @@ async function finishJob(
   });
 }
 
-async function getChannelPage(context: ReturnType<typeof chromium.launchPersistentContext> extends Promise<infer T> ? T : never, channel: MessageChannel): Promise<Page> {
-  const domain = channel === "instagram" ? "instagram.com" : "facebook.com";
-  return context.pages().find((page) => page.url().includes(domain)) || context.newPage();
-}
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main(): Promise<void> {
@@ -122,9 +117,6 @@ async function main(): Promise<void> {
     acceptDownloads: false,
   });
   const adapter = new MetaBrowserAdapter(context);
-  const channelPages = new Map<MessageChannel, Page>();
-  for (const channel of channels) channelPages.set(channel, await getChannelPage(context, channel));
-
   const channelReady = new Map<MessageChannel, boolean>(channels.map((channel) => [channel, false]));
   const blockedChannels = new Set<MessageChannel>();
   let lastProbeAt = 0;
@@ -211,6 +203,11 @@ async function main(): Promise<void> {
           console.error("Falha ao fechar o job " + job.id + ":", finishError.message);
         }
         console.error("Job " + job.id + " terminou como " + deliveryError.outcome + ": " + deliveryError.message);
+        if (deliveryError.outcome === "unknown") {
+          state.sentToday += 1;
+          state.lastSentAt = Date.now();
+          await saveState();
+        }
         if (deliveryError.code === "PLATFORM_CHALLENGE" || deliveryError.code === "LOGIN_REQUIRED") {
           blockedChannels.add(channel);
           channelReady.set(channel, false);
