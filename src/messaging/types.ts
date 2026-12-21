@@ -43,6 +43,7 @@ export interface Conversation {
   channel: MessageChannel;
   status: ConversationStatus;
   externalThreadId?: string;
+  externalParticipantId?: string;
   lastMessageAt?: string;
   lastMessagePreview?: string;
   lastInboundAt?: string;
@@ -108,6 +109,21 @@ export interface OutboundRecipient {
 }
 
 export type ClaimedOutboundJob = OutboundJob & { recipient: OutboundRecipient | null };
+
+export interface UnmatchedInboundMessage {
+  id: string;
+  channel: MessageChannel;
+  profileUsername: string;
+  accountId?: string;
+  externalParticipantId: string;
+  externalMessageId: string;
+  deliveryId?: string;
+  text: string;
+  createdAt: string;
+  receivedAt: string;
+  status: "pending" | "linked";
+  linkedLeadId?: string;
+}
 
 export interface ChannelConnectionStatus {
   channel: MessageChannel;
