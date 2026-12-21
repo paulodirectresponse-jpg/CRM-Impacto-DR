@@ -67,6 +67,9 @@ export const InboxView: React.FC = () => {
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
+  const [scheduleFollowups, setScheduleFollowups] = useState(false);
+  const [followUp24Draft, setFollowUp24Draft] = useState("");
+  const [followUp48Draft, setFollowUp48Draft] = useState("");
   const [loadingInbox, setLoadingInbox] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
@@ -143,6 +146,11 @@ export const InboxView: React.FC = () => {
     event.preventDefault();
     const text = draft.trim();
     if (!selected || !text || sending) return;
+    const isInitial = messages.length === 0;
+    if (isInitial && scheduleFollowups && (!followUp24Draft.trim() || !followUp48Draft.trim())) {
+      setError("Preencha os dois textos de follow-up ou desative o agendamento.");
+      return;
+    }
     setSending(true);
     setError("");
     try {
@@ -151,11 +159,18 @@ export const InboxView: React.FC = () => {
         : String(Date.now()) + "-" + Math.random().toString(36).slice(2);
       await api.queueMessage(selected.id, {
         text,
-        kind: messages.length === 0 ? "initial" : "reply",
+        kind: isInitial ? "initial" : "reply",
         actor: "paulo",
         idempotencyKey: key,
+        followUps: isInitial && scheduleFollowups ? [
+          { kind: "follow_up_24h", text: followUp24Draft.trim() },
+          { kind: "follow_up_48h", text: followUp48Draft.trim() },
+        ] : undefined,
       });
       setDraft("");
+      setFollowUp24Draft("");
+      setFollowUp48Draft("");
+      setScheduleFollowups(false);
       const updated = await api.getConversationMessages(selected.id);
       setMessages(updated);
       void refreshInbox();
@@ -317,6 +332,46 @@ export const InboxView: React.FC = () => {
               </div>
 
               <form onSubmit={sendReply} className="border-t border-slate-200 bg-white p-3 sm:p-4">
+                {messages.length === 0 && (
+                  <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={scheduleFollowups}
+                        onChange={(event) => setScheduleFollowups(event.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      Agendar os dois follow-ups depois do envio inicial
+                    </label>
+                    {scheduleFollowups && (
+                      <div className="mt-3 grid gap-3 md:grid-cols-2">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Primeiro follow-up · +24h
+                          <textarea
+                            value={followUp24Draft}
+                            onChange={(event) => setFollowUp24Draft(event.target.value)}
+                            rows={3}
+                            placeholder="Texto personalizado para enviar após 24 horas"
+                            className="mt-1 w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-indigo-400"
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Segundo follow-up · +48h depois (+72h do início)
+                          <textarea
+                            value={followUp48Draft}
+                            onChange={(event) => setFollowUp48Draft(event.target.value)}
+                            rows={3}
+                            placeholder="Texto personalizado para enviar 48 horas após o primeiro"
+                            className="mt-1 w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-indigo-400"
+                          />
+                        </label>
+                        <p className="text-[11px] leading-relaxed text-slate-500 md:col-span-2">
+                          Os horários contam a partir da confirmação do primeiro envio. Se o lead responder, os dois follow-ups pendentes são cancelados.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-end gap-2">
                   <textarea
                     value={draft}
