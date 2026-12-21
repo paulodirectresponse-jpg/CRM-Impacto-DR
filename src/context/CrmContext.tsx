@@ -23,6 +23,7 @@ export type NavTab =
   | "leads"
   | "pipeline"
   | "agenda"
+  | "inbox"
   | "apify_import"
   | "paid_traffic"
   | "audiences"
