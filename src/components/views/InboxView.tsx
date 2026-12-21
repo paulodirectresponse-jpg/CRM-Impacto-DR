@@ -96,6 +96,7 @@ export const InboxView: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [suggestingAi, setSuggestingAi] = useState(false);
   const [aiSuggestion, setAiSuggestion] = useState<InboxAiReplySuggestion | null>(null);
+  const [aiSuggestionMessageId, setAiSuggestionMessageId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const selected = conversations.find((item) => item.id === selectedId) || null;
@@ -127,6 +128,7 @@ export const InboxView: React.FC = () => {
 
   useEffect(() => {
     setAiSuggestion(null);
+    setAiSuggestionMessageId(null);
     if (!selectedId) {
       setMessages([]);
       return;
@@ -156,6 +158,14 @@ export const InboxView: React.FC = () => {
       window.clearInterval(interval);
     };
   }, [selectedId]);
+
+  useEffect(() => {
+    if (!aiSuggestion || !aiSuggestionMessageId || messages.length === 0) return;
+    if (messages[messages.length - 1]?.id === aiSuggestionMessageId) return;
+    setDraft((current) => current === aiSuggestion.replyText ? "" : current);
+    setAiSuggestion(null);
+    setAiSuggestionMessageId(null);
+  }, [messages, aiSuggestion, aiSuggestionMessageId]);
 
   useEffect(() => {
     if (unmatchedMessages.length === 0 || linkableLeads.length > 0) return;
@@ -209,6 +219,7 @@ export const InboxView: React.FC = () => {
     try {
       const suggestion = await api.suggestInboxReply(selected.id);
       setAiSuggestion(suggestion);
+      setAiSuggestionMessageId(messages[messages.length - 1]?.id || null);
       if (suggestion.action === "draft") setDraft(suggestion.replyText);
     } catch (err: any) {
       setError(err?.message || "Não foi possível gerar a sugestão da IA.");
@@ -244,6 +255,7 @@ export const InboxView: React.FC = () => {
       });
       setDraft("");
       setAiSuggestion(null);
+      setAiSuggestionMessageId(null);
       setFollowUp24Draft("");
       setFollowUp48Draft("");
       setScheduleFollowups(false);
