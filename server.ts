@@ -1,6 +1,6 @@
 import express, { Request, Response, NextFunction } from "express";
 import path from "path";
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   appendMessage,
   cancelPendingFollowUps,
@@ -9,15 +9,21 @@ import {
   enqueueOutbound,
   ensureConversation,
   finishOutboundJob,
+  findConversationByExternalParticipantId,
   getChannelConnectionStatuses,
   getConversation,
+  getUnmatchedInbound,
   listConversations,
   listMessages,
   listDueConversations,
+  listUnmatchedInbound,
   markConversationRead,
+  markUnmatchedInboundLinked,
+  recordUnmatchedInbound,
   updateChannelConnection,
 } from "./server/messagingStore";
-import type { ClaimedOutboundJob, ConversationStatus, MessageChannel, OutboundJobKind } from "./src/messaging/types";
+import type { ClaimedOutboundJob, ConversationStatus, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "./src/messaging/types";
+import { resolveUploadPostParticipant } from "./server/uploadPostMessaging";
 import { createServer as createViteServer } from "vite";
 import { store } from "./server/store";
 import { adminAuth } from "./server/firebaseAdmin";
@@ -49,7 +55,14 @@ async function startServer() {
   await store.init();
 
   // JSON Body Parser with 15mb limit for transient print processing
-  app.use(express.json({ limit: "15mb" }));
+  app.use(express.json({
+    limit: "15mb",
+    verify: (req, _res, buffer) => {
+      if (req.url?.startsWith("/api/webhooks/upload-post/")) {
+        (req as any).rawBody = Buffer.from(buffer);
+      }
+    },
+  }));
   app.use(express.urlencoded({ extended: true, limit: "15mb" }));
 
   // Request ID and Logger Middleware
@@ -135,6 +148,119 @@ async function startServer() {
 
   const isOutboundJobKind = (value: unknown): value is OutboundJobKind =>
     value === "initial" || value === "follow_up_24h" || value === "follow_up_48h" || value === "reply";
+
+  async function processInboundMessage(input: {
+    leadId: string;
+    channel: MessageChannel;
+    externalThreadId?: string;
+    externalParticipantId?: string;
+    externalMessageId: string;
+    text: string;
+    createdAt?: string;
+    performedBy?: string;
+  }) {
+    const lead = store.getLeadById(input.leadId);
+    if (!lead) throw new Error("Lead não encontrado.");
+    const conversation = await ensureConversation({
+      leadId: lead.id,
+      channel: input.channel,
+      externalThreadId: input.externalThreadId,
+      externalParticipantId: input.externalParticipantId,
+    });
+    const result = await appendMessage({
+      conversationId: conversation.id,
+      direction: "inbound",
+      status: "received",
+      text: input.text,
+      externalMessageId: input.externalMessageId,
+      actor: "lead",
+      createdAt: input.createdAt,
+    });
+    const cancelledFollowUps = await cancelPendingFollowUps(conversation.id);
+    const performedBy = input.performedBy || "Worker de Mensageria";
+
+    if (!result.duplicate) {
+      let currentLead = store.getLeadById(lead.id);
+      if (currentLead?.isArchived) {
+        await store.archiveLead(currentLead.id, false, performedBy);
+        currentLead = store.getLeadById(lead.id) || currentLead;
+      }
+      if (currentLead && ["novo", "analisado", "contatado"].includes(currentLead.status)) {
+        await store.updateLead(
+          currentLead.id,
+          { status: "respondeu", expectedVersion: currentLead.version },
+          performedBy,
+        );
+      }
+      await store.logActivity({
+        leadId: lead.id,
+        type: "note_added",
+        title: "Mensagem recebida pelo CRM",
+        description: input.text,
+        performedBy,
+      });
+    }
+
+    return { ...result, cancelledFollowUps, conversationId: conversation.id };
+  }
+
+  function normalizeIdentity(value?: string): string {
+    return (value || "")
+      .trim()
+      .replace(/^@/, "")
+      .normalize("NFD")
+      .replace(/[\\u0300-\\u036f]/g, "")
+      .toLocaleLowerCase("en-US")
+      .replace(/[^a-z0-9]/g, "");
+  }
+
+  function instagramHandleForLead(lead: ReturnType<typeof store.getLeadById>): string {
+    if (!lead) return "";
+    if (lead.instagramUsernameNormalized) return normalizeIdentity(lead.instagramUsernameNormalized);
+    try {
+      const url = new URL(lead.instagramUrl || "");
+      return normalizeIdentity(url.pathname.split("/").filter(Boolean)[0]);
+    } catch {
+      return normalizeIdentity(lead.instagramUrl);
+    }
+  }
+
+  function findLeadForWebhookIdentity(
+    channel: MessageChannel,
+    identity: { username?: string; name?: string } | null,
+  ) {
+    if (!identity) return null;
+    const leads = store.getLeads({ isArchived: false });
+    const key = normalizeIdentity(channel === "instagram" ? identity.username : identity.name);
+    if (!key) return null;
+
+    const matches = leads.filter((lead) => {
+      if (channel === "instagram") return instagramHandleForLead(lead) === key;
+      return [
+        lead.companyName,
+        lead.customerData?.company,
+        lead.profileData?.fullName,
+        lead.temporaryLabel,
+      ].some((value) => normalizeIdentity(value) === key);
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function verifyUploadPostWebhook(req: Request): boolean {
+    const secret = process.env.UPLOAD_POST_WEBHOOK_SIGNING_SECRET || "";
+    const timestamp = req.header("X-Upload-Post-Timestamp") || "";
+    const signature = (req.header("X-Upload-Post-Signature") || "").replace(/^sha256=/, "");
+    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+    const timestampSeconds = Number(timestamp);
+    if (!secret || !rawBody || !Number.isFinite(timestampSeconds) || Math.abs(Date.now() / 1000 - timestampSeconds) > 300) {
+      return false;
+    }
+    if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
+    const expected = createHmac("sha256", secret).update(timestamp + ".").update(rawBody).digest("hex");
+    const receivedBytes = Buffer.from(signature, "hex");
+    const expectedBytes = Buffer.from(expected, "hex");
+    return receivedBytes.length === expectedBytes.length && timingSafeEqual(receivedBytes, expectedBytes);
+  }
 
   let lastMessagingMaintenanceAt = 0;
   let messagingMaintenanceInFlight: Promise<number> | null = null;
@@ -224,6 +350,39 @@ async function startServer() {
     }
   });
 
+  app.get("/api/inbox/unmatched", requireAuth, async (_req, res) => {
+    try {
+      res.json(await listUnmatchedInbound());
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "UNMATCHED_INBOUND_READ_FAILED" });
+    }
+  });
+
+  app.post("/api/inbox/unmatched/:messageId/link", requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const message = await getUnmatchedInbound(req.params.messageId);
+      if (!message) return res.status(404).json({ error: "Mensagem recebida não encontrada.", code: "NOT_FOUND" });
+      const leadId = typeof req.body?.leadId === "string" ? req.body.leadId.trim() : "";
+      if (!leadId) return res.status(400).json({ error: "Selecione um lead.", code: "VALIDATION_ERROR" });
+      if (message.status === "linked" && message.linkedLeadId !== leadId) {
+        return res.status(409).json({ error: "Esta mensagem já está vinculada a outro lead.", code: "MESSAGE_ALREADY_LINKED" });
+      }
+      const result = await processInboundMessage({
+        leadId,
+        channel: message.channel,
+        externalParticipantId: message.externalParticipantId,
+        externalMessageId: message.externalMessageId,
+        text: message.text,
+        createdAt: message.createdAt,
+        performedBy: req.user?.email || "Paulo via Inbox",
+      });
+      const linked = await markUnmatchedInboundLinked(message.id, leadId);
+      res.json({ ...result, unmatched: linked });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message, code: "INBOUND_LINK_FAILED", requestId: req.requestId });
+    }
+  });
+
   app.get("/api/inbox/:conversationId/messages", requireAuth, async (req, res) => {
     try {
       const conversation = await getConversation(req.params.conversationId);
@@ -296,6 +455,109 @@ async function startServer() {
     }
   });
 
+  app.post("/api/webhooks/upload-post/:webhookToken", async (req, res) => {
+    const expectedToken = process.env.UPLOAD_POST_WEBHOOK_PATH_TOKEN || "";
+    const suppliedToken = req.params.webhookToken || "";
+    const expectedTokenBytes = Buffer.from(expectedToken);
+    const suppliedTokenBytes = Buffer.from(suppliedToken);
+    if (!expectedToken || expectedTokenBytes.length !== suppliedTokenBytes.length || !timingSafeEqual(expectedTokenBytes, suppliedTokenBytes)) {
+      return res.sendStatus(404);
+    }
+    if (!verifyUploadPostWebhook(req)) {
+      return res.status(401).json({ error: "Assinatura do webhook inválida ou expirada." });
+    }
+
+    try {
+      const payload = req.body || {};
+      if (payload.test === true) return res.status(200).json({ received: true, test: true });
+      if (payload.event !== "dm_received") return res.status(200).json({ received: true, ignored: true });
+
+      const expectedProfile = process.env.UPLOAD_POST_PROFILE_USERNAME?.trim();
+      const profileUsername = typeof payload.profile_username === "string" ? payload.profile_username : "";
+      if (expectedProfile && profileUsername !== expectedProfile) {
+        return res.status(200).json({ received: true, ignored: true });
+      }
+
+      const channel = payload.platform === "instagram" || payload.platform === "facebook" ? payload.platform : null;
+      const externalParticipantId = typeof payload.sender?.id === "string" ? payload.sender.id : "";
+      const externalMessageId = typeof payload.message?.id === "string" ? payload.message.id : "";
+      if (!channel || !externalParticipantId || !externalMessageId) {
+        return res.status(400).json({ error: "Evento de DM incompleto." });
+      }
+
+      const rawText = typeof payload.message?.text === "string" ? payload.message.text.trim() : "";
+      const attachmentTypes = Array.isArray(payload.message?.attachments)
+        ? payload.message.attachments.map((item: any) => typeof item?.type === "string" ? item.type : "anexo").filter(Boolean)
+        : [];
+      const text = (rawText || (attachmentTypes.length ? "[Anexo recebido: " + attachmentTypes.join(", ") + "]" : "[Mensagem recebida sem texto]")).slice(0, 5000);
+      const timestamp = Number(payload.timestamp);
+      const createdAt = Number.isFinite(timestamp) && timestamp > 0
+        ? new Date(timestamp).toISOString()
+        : typeof payload.created_at === "string" && !Number.isNaN(Date.parse(payload.created_at))
+          ? new Date(payload.created_at).toISOString()
+          : new Date().toISOString();
+      const deliveryId = req.header("X-Upload-Post-Delivery") || undefined;
+
+      let conversation = null;
+      try {
+        conversation = await findConversationByExternalParticipantId(channel, externalParticipantId);
+      } catch (lookupError: any) {
+        console.error("[Upload-Post] Falha ao consultar o vínculo do participante:", lookupError?.message || lookupError);
+      }
+      if (conversation) {
+        const result = await processInboundMessage({
+          leadId: conversation.leadId,
+          channel,
+          externalParticipantId,
+          externalMessageId,
+          text,
+          createdAt,
+          performedBy: "Webhook Upload-Post",
+        });
+        return res.status(200).json({ received: true, matched: true, duplicate: result.duplicate });
+      }
+
+      let matchedLead = null;
+      try {
+        const identity = await resolveUploadPostParticipant({ channel, participantId: externalParticipantId });
+        matchedLead = findLeadForWebhookIdentity(channel, identity);
+      } catch (lookupError: any) {
+        console.error("[Upload-Post] Falha ao resolver o perfil do remetente:", lookupError?.message || lookupError);
+      }
+      if (matchedLead) {
+        const result = await processInboundMessage({
+          leadId: matchedLead.id,
+          channel,
+          externalParticipantId,
+          externalMessageId,
+          text,
+          createdAt,
+          performedBy: "Webhook Upload-Post",
+        });
+        return res.status(200).json({ received: true, matched: true, duplicate: result.duplicate });
+      }
+
+      const unmatched: UnmatchedInboundMessage = {
+        id: "",
+        channel,
+        profileUsername,
+        accountId: typeof payload.account_id === "string" ? payload.account_id : undefined,
+        externalParticipantId,
+        externalMessageId,
+        deliveryId,
+        text,
+        createdAt,
+        receivedAt: new Date().toISOString(),
+        status: "pending",
+      };
+      const recorded = await recordUnmatchedInbound(unmatched);
+      return res.status(202).json({ received: true, matched: false, duplicate: recorded.duplicate });
+    } catch (err: any) {
+      console.error("[Upload-Post] Falha ao processar DM recebida:", err?.message || err);
+      return res.status(500).json({ error: "Não foi possível registrar a mensagem recebida." });
+    }
+  });
+
   // Worker-only endpoints. MESSAGING_WORKER_TOKEN belongs in the runtime secret store.
   app.post("/api/internal/messaging/maintenance", requireMessagingWorker, async (_req, res) => {
     try {
@@ -331,43 +593,18 @@ async function startServer() {
       if (!leadId || !isMessageChannel(channel) || !externalThreadId || !externalMessageId || typeof text !== "string") {
         return res.status(400).json({ error: "Evento de mensagem incompleto.", code: "VALIDATION_ERROR" });
       }
-      const lead = store.getLeadById(String(leadId));
-      if (!lead) return res.status(404).json({ error: "Lead não encontrado.", code: "NOT_FOUND" });
-      const conversation = await ensureConversation({
-        leadId: lead.id,
-        channel,
-        externalThreadId: String(externalThreadId),
-      });
       const safeText = text.trim().slice(0, 5000);
       if (!safeText) return res.status(400).json({ error: "Mensagem vazia.", code: "VALIDATION_ERROR" });
-      const result = await appendMessage({
-        conversationId: conversation.id,
-        direction: "inbound",
-        status: "received",
-        text: safeText,
+      const result = await processInboundMessage({
+        leadId: String(leadId),
+        channel,
+        externalThreadId: String(externalThreadId),
+        externalParticipantId: typeof req.body?.externalParticipantId === "string" ? req.body.externalParticipantId : undefined,
         externalMessageId: String(externalMessageId),
-        actor: "lead",
+        text: safeText,
         createdAt: typeof createdAt === "string" && !Number.isNaN(Date.parse(createdAt)) ? new Date(createdAt).toISOString() : undefined,
       });
-      const cancelledFollowUps = await cancelPendingFollowUps(conversation.id);
-      if (!result.duplicate) {
-        let currentLead = store.getLeadById(lead.id);
-        if (currentLead?.isArchived) {
-          await store.archiveLead(currentLead.id, false, "Worker de Mensageria");
-          currentLead = store.getLeadById(lead.id) || currentLead;
-        }
-        if (currentLead && ["novo", "analisado", "contatado"].includes(currentLead.status)) {
-          await store.updateLead(currentLead.id, { status: "respondeu", expectedVersion: currentLead.version }, "Worker de Mensageria");
-        }
-        await store.logActivity({
-          leadId: lead.id,
-          type: "note_added",
-          title: "Mensagem recebida pelo CRM",
-          description: safeText,
-          performedBy: "Worker de Mensageria",
-        });
-      }
-      res.status(result.duplicate ? 200 : 201).json({ ...result, cancelledFollowUps });
+      res.status(result.duplicate ? 200 : 201).json(result);
     } catch (err: any) {
       res.status(500).json({ error: err.message, code: "INBOUND_MESSAGE_FAILED", requestId: req.requestId });
     }
