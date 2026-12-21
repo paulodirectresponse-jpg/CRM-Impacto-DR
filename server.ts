@@ -35,6 +35,7 @@ import {
   generateAudienceWithAi,
   generateScriptWithAi,
   generateImportStrategyWithAi,
+  generateInboxReplySuggestion,
 } from "./server/ai";
 
 export interface AuthenticatedRequest extends Request {
@@ -378,6 +379,45 @@ async function startServer() {
       res.json({ ...result, unmatched: linked });
     } catch (err: any) {
       res.status(400).json({ error: err.message, code: "INBOUND_LINK_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.post("/api/inbox/:conversationId/ai-reply-suggestion", requireAuth, async (req, res) => {
+    try {
+      const settings = store.getSettings();
+      if (!settings.aiEnabled) {
+        return res.status(400).json({ error: "Recursos de IA estão desativados nas configurações.", code: "AI_DISABLED" });
+      }
+      const conversation = await getConversation(req.params.conversationId);
+      if (!conversation) return res.status(404).json({ error: "Conversa não encontrada.", code: "NOT_FOUND" });
+      if (conversation.status === "closed" || conversation.status === "paused") {
+        return res.status(409).json({ error: "Esta conversa está pausada ou encerrada.", code: "CONVERSATION_NOT_ACTIVE" });
+      }
+      const messages = await listMessages(conversation.id, 60);
+      if (messages.length === 0 || messages[messages.length - 1].direction !== "inbound") {
+        return res.status(409).json({ error: "A última mensagem da conversa não é uma mensagem recebida.", code: "NO_LATEST_INBOUND" });
+      }
+      const lead = store.getLeadById(conversation.leadId);
+      if (!lead) return res.status(404).json({ error: "Lead desta conversa não foi encontrado.", code: "LEAD_NOT_FOUND" });
+
+      const result = await generateInboxReplySuggestion({
+        lead: {
+          companyName: lead.companyName || lead.temporaryLabel || undefined,
+          websiteUrl: lead.websiteUrl,
+          instagramUsernameNormalized: lead.instagramUsernameNormalized,
+        },
+        messages: messages.slice(-30).map((message) => ({
+          direction: message.direction,
+          text: message.text.slice(0, 5000),
+        })),
+      }, process.env.OPENAI_MODEL || "gpt-5.6-luna");
+
+      if (!result.success || !result.suggestion) {
+        return res.status(503).json({ error: result.error || "Não foi possível sugerir uma resposta.", code: "AI_UNAVAILABLE" });
+      }
+      res.json(result.suggestion);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Falha ao gerar sugestão de resposta.", code: "AI_REPLY_SUGGESTION_FAILED", requestId: req.requestId });
     }
   });
 
