@@ -136,6 +136,48 @@ async function startServer() {
   const isOutboundJobKind = (value: unknown): value is OutboundJobKind =>
     value === "initial" || value === "follow_up_24h" || value === "follow_up_48h" || value === "reply";
 
+  let lastMessagingMaintenanceAt = 0;
+  let messagingMaintenanceInFlight: Promise<number> | null = null;
+
+  async function runMessagingMaintenance(): Promise<number> {
+    if (Date.now() - lastMessagingMaintenanceAt < 60_000) return 0;
+    if (messagingMaintenanceInFlight) return messagingMaintenanceInFlight;
+
+    const maintenance = (async () => {
+      const dueConversations = await listDueConversations();
+      let closedCount = 0;
+
+      for (const conversation of dueConversations) {
+        const closed = await closeConversationIfDue(conversation.id);
+        if (!closed) continue;
+        closedCount += 1;
+
+        const lead = store.getLeadById(conversation.leadId);
+        if (!lead) continue;
+        if (!lead.isArchived) {
+          await store.archiveLead(lead.id, true, "Worker de Mensageria");
+        }
+        await store.logActivity({
+          leadId: lead.id,
+          type: "note_added",
+          title: "Lead encerrado sem resposta",
+          description: "Conversa encerrada automaticamente após 7 dias sem resposta. O lead foi arquivado e permanece no histórico.",
+          performedBy: "Worker de Mensageria",
+        });
+      }
+
+      lastMessagingMaintenanceAt = Date.now();
+      return closedCount;
+    })();
+
+    messagingMaintenanceInFlight = maintenance;
+    try {
+      return await maintenance;
+    } finally {
+      if (messagingMaintenanceInFlight === maintenance) messagingMaintenanceInFlight = null;
+    }
+  }
+
   // --- INBOX & OUTBOUND QUEUE ---
   app.get("/api/inbox", requireAuth, async (req, res) => {
     try {
@@ -144,6 +186,11 @@ async function startServer() {
         return res.status(400).json({ error: "Canal inválido.", code: "VALIDATION_ERROR" });
       }
       const status = req.query.status as ConversationStatus | undefined;
+      try {
+        await runMessagingMaintenance();
+      } catch (maintenanceError: any) {
+        console.error("[Messaging] Falha na manutenção de conversas:", maintenanceError?.message || maintenanceError);
+      }
       const conversations = await listConversations({
         limit: Number(req.query.limit) || 50,
         channel: channel as MessageChannel | undefined,
@@ -249,6 +296,15 @@ async function startServer() {
   });
 
   // Worker-only endpoints. MESSAGING_WORKER_TOKEN belongs in the runtime secret store.
+  app.post("/api/internal/messaging/maintenance", requireMessagingWorker, async (_req, res) => {
+    try {
+      const closed = await runMessagingMaintenance();
+      res.json({ closed });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message, code: "MESSAGING_MAINTENANCE_FAILED" });
+    }
+  });
+
   app.post("/api/internal/messaging/status", requireMessagingWorker, async (req, res) => {
     try {
       const { channel, status, lastErrorCode, lastErrorMessage } = req.body || {};
@@ -294,7 +350,11 @@ async function startServer() {
       });
       const cancelledFollowUps = await cancelPendingFollowUps(conversation.id);
       if (!result.duplicate) {
-        const currentLead = store.getLeadById(lead.id);
+        let currentLead = store.getLeadById(lead.id);
+        if (currentLead?.isArchived) {
+          await store.archiveLead(currentLead.id, false, "Worker de Mensageria");
+          currentLead = store.getLeadById(lead.id) || currentLead;
+        }
         if (currentLead && ["novo", "analisado", "contatado"].includes(currentLead.status)) {
           await store.updateLead(currentLead.id, { status: "respondeu", expectedVersion: currentLead.version }, "Worker de Mensageria");
         }
