@@ -93,6 +93,7 @@ export interface OutboundJob {
   text: string;
   scheduledAt: string;
   idempotencyKey: string;
+  actor?: "paulo" | "ai" | "system";
   attemptCount: number;
   workerId?: string;
   claimedAt?: string;
