@@ -356,6 +356,10 @@
         },
         "updatedAt": {
           "type": "string"
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short preview of the latest message"
         }
       },
       "required": [
