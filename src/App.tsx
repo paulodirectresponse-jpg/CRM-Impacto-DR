@@ -12,6 +12,7 @@ import { LeadsTableView } from "./components/views/LeadsTableView";
 import { ProspectNowView } from "./components/views/ProspectNowView";
 import { PipelineKanbanView } from "./components/views/PipelineKanbanView";
 import { AgendaView } from "./components/views/AgendaView";
+import { InboxView } from "./components/views/InboxView";
 import { AudiencesView } from "./components/views/AudiencesView";
 import { ApifyImportView } from "./components/views/ApifyImportView";
 import { ScriptsView } from "./components/views/ScriptsView";
@@ -107,6 +108,7 @@ const AppContent: React.FC = () => {
           {activeTab === "leads" && (leadViewMode === "prospect" ? <ProspectNowView /> : <LeadsTableView />)}
           {activeTab === "pipeline" && <PipelineKanbanView />}
           {activeTab === "agenda" && <AgendaView />}
+          {activeTab === "inbox" && <InboxView />}
           {activeTab === "apify_import" && (
             <ApifyImportView
               onNavigateToLeads={(filterParams) => {
