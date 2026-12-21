@@ -169,6 +169,7 @@ export async function appendMessage(input: {
 
     const patch: Partial<Conversation> = {
       lastMessageAt: createdAt,
+      lastMessagePreview: input.text.trim().slice(0, 180),
       updatedAt: now,
       status: input.direction === "inbound" ? "open" : conversation.status,
       unreadCount: input.direction === "inbound" ? (conversation.unreadCount || 0) + 1 : conversation.unreadCount || 0,
@@ -251,7 +252,7 @@ export async function enqueueOutbound(input: {
 
     transaction.set(jobRef, stripUndefinedDeep(job));
     transaction.set(messageRef, stripUndefinedDeep(message));
-    transaction.set(conversationRef, { updatedAt: now }, { merge: true });
+    transaction.set(conversationRef, { updatedAt: now, lastMessagePreview: input.text.trim().slice(0, 180) }, { merge: true });
     return { job, duplicate: false };
   });
 }
