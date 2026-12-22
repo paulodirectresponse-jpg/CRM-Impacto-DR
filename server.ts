@@ -4,6 +4,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   appendMessage,
   cancelPendingFollowUps,
+  claimPendingAiReplyTasks,
+  enqueueAiReplyTask,
+  finishAiReplyTask,
+  getAiReplyTask,
   cancelPendingAiReplies,
   claimDueOutboundJobs,
   closeConversationIfDue,
@@ -24,7 +28,7 @@ import {
   setConversationAiOutcome,
   updateChannelConnection,
 } from "./server/messagingStore";
-import type { ClaimedOutboundJob, Conversation, ConversationMessage, ConversationStatus, InboxAiAction, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "./src/messaging/types";
+import type { ClaimedOutboundJob, Conversation, ConversationMessage, ConversationStatus, InboxAiAction, InboxAiReplySuggestion, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "./src/messaging/types";
 import { resolveUploadPostParticipant } from "./server/uploadPostMessaging";
 import { createServer as createViteServer } from "vite";
 import { store } from "./server/store";
@@ -37,7 +41,9 @@ import {
   generateAudienceWithAi,
   generateScriptWithAi,
   generateImportStrategyWithAi,
+  buildInboxAiReplyRequest,
   generateInboxReplySuggestion,
+  parseInboxAiReplySuggestion,
 } from "./server/ai";
 
 export interface AuthenticatedRequest extends Request {
@@ -152,38 +158,15 @@ async function startServer() {
   const isOutboundJobKind = (value: unknown): value is OutboundJobKind =>
     value === "initial" || value === "follow_up_24h" || value === "follow_up_48h" || value === "reply";
 
-  async function processAiReplyForInbound(
+  async function applyAiSuggestionToInbound(
     conversation: Conversation,
     inboundMessage: ConversationMessage,
+    suggestion: InboxAiReplySuggestion,
   ): Promise<{ action: InboxAiAction; queued: boolean } | null> {
-    const settings = store.getSettings();
-    if (!settings.aiEnabled || !settings.aiAutoReplyEnabled) return null;
-
-    const currentConversation = await getConversation(conversation.id);
-    if (currentConversation?.aiLastProcessedInboundMessageId === inboundMessage.id) {
-      return { action: currentConversation.aiLastAction || "no_reply", queued: false };
-    }
-
     const messages = await listMessages(conversation.id, 60);
     const latest = messages[messages.length - 1];
     if (!latest || latest.id !== inboundMessage.id || latest.direction !== "inbound") return null;
-    const lead = store.getLeadById(conversation.leadId);
-    if (!lead) return null;
 
-    const generated = await generateInboxReplySuggestion({
-      lead: {
-        companyName: lead.companyName || lead.temporaryLabel || undefined,
-        websiteUrl: lead.websiteUrl,
-        instagramUsernameNormalized: lead.instagramUsernameNormalized,
-      },
-      messages: messages.slice(-30).map((message) => ({
-        direction: message.direction,
-        text: message.text.slice(0, 5000),
-      })),
-    }, process.env.OPENAI_MODEL || "gpt-5.6-luna");
-    if (!generated.success || !generated.suggestion) return null;
-
-    const suggestion = generated.suggestion;
     const requiresHumanPattern = /(price|pricing|cost|budget|quote|pre[cç]o|valor|quanto|or[cç]amento|pagamento|payment|pix|contract|contrato|scope|escopo|deadline|prazo|delivery|entrega|revision|revis[aã]o|meeting|reuni[aã]o|call|calendar|preview|pr[eé]via|link|file|arquivo|demo|sample|amostra|show|mostrar|send|enviar|mandar|discount|desconto|refund|reembolso|complaint|reclama|stop|parar|unsubscribe|cancel|not interested|n[aã]o quero|no thanks)/i
       .test(inboundMessage.text);
     const canAutoReply = suggestion.action === "auto_reply" &&
@@ -239,6 +222,53 @@ async function startServer() {
       });
     }
     return { action, queued: false };
+  }
+
+  async function processAiReplyForInbound(
+    conversation: Conversation,
+    inboundMessage: ConversationMessage,
+  ): Promise<{ action: InboxAiAction; queued: boolean } | null> {
+    const settings = store.getSettings();
+    if (!settings.aiEnabled || !settings.aiAutoReplyEnabled) return null;
+
+    const currentConversation = await getConversation(conversation.id);
+    if (currentConversation?.aiLastProcessedInboundMessageId === inboundMessage.id) {
+      return { action: currentConversation.aiLastAction || "no_reply", queued: false };
+    }
+
+    const messages = await listMessages(conversation.id, 60);
+    const latest = messages[messages.length - 1];
+    if (!latest || latest.id !== inboundMessage.id || latest.direction !== "inbound") return null;
+    const lead = store.getLeadById(conversation.leadId);
+    if (!lead) return null;
+    const aiInput = {
+      lead: {
+        companyName: lead.companyName || lead.temporaryLabel || undefined,
+        websiteUrl: lead.websiteUrl,
+        instagramUsernameNormalized: lead.instagramUsernameNormalized,
+      },
+      messages: messages.slice(-12).map((message) => ({
+        direction: message.direction,
+        text: message.text.slice(0, 2000),
+      })),
+    };
+
+    if ((settings.aiReplyProvider || "ollama_local") === "ollama_local") {
+      const prompt = buildInboxAiReplyRequest(aiInput);
+      await enqueueAiReplyTask({
+        conversationId: conversation.id,
+        inboundMessageId: inboundMessage.id,
+        purpose: "automatic_reply",
+        systemPrompt: prompt.systemPrompt,
+        userPrompt: prompt.userPrompt,
+        idempotencyKey: "automatic-inbound-reply:" + inboundMessage.id,
+      });
+      return null;
+    }
+
+    const generated = await generateInboxReplySuggestion(aiInput, process.env.OPENAI_MODEL || "gpt-5.6-luna");
+    if (!generated.success || !generated.suggestion) return null;
+    return applyAiSuggestionToInbound(conversation, inboundMessage, generated.suggestion);
   }
 
   async function processInboundMessage(input: {
