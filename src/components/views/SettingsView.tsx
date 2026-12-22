@@ -658,7 +658,7 @@ export const SettingsView: React.FC = () => {
             </select>
             {aiReplyProvider === "gemini_api" ? (
               <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-amber-800">
-                Usa <code className="rounded bg-white px-1">GEMINI_API_KEY</code> e <code className="rounded bg-white px-1">GEMINI_MODEL</code> no servidor. A cota gratuita tem limites variáveis. No plano gratuito, a Google pode usar o conteúdo para melhorar produtos; se houver faturamento ativo no projeto, o uso pode ser cobrado. A chave não é salva neste formulário.
+                Usa <code className="rounded bg-white px-1">GEMINI_API_KEY</code> e <code className="rounded bg-white px-1">GEMINI_MODEL</code> no servidor. A cota gratuita tem limites variáveis. No plano gratuito, a Google pode usar o conteúdo para melhorar produtos; a cobrança e os limites vêm do projeto de API. Google AI Pro não configura automaticamente a chave da API. A chave não é salva neste formulário.
               </p>
             ) : (
               <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-amber-800">
