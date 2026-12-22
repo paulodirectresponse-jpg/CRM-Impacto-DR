@@ -1,36 +1,32 @@
 # Worker local de mensageria
 
-O worker roda no PC, usa uma janela visível do Chromium e guarda a sessão no perfil local fora do repositório. O login é feito manualmente por Paulo. O worker não salva senha, cookie ou token social no Git.
+O worker roda no PC com uma janela visível do Chromium. Ele mantém a sessão local e processa envios enfileirados. Paulo faz o login manualmente; senhas, cookies e tokens sociais não são gravados no Git.
 
 ## Preparar
 
-1. Instale as dependências do projeto: `npm install`.
+1. Instale as dependências: `npm install`.
 2. Instale o Chromium do Playwright: `npx playwright install chromium`.
 3. Copie `.env.example` para `.env`.
-4. Defina o mesmo `MESSAGING_WORKER_TOKEN` no ambiente do servidor e no `.env` local. Use um valor aleatório longo; não publique esse valor.
-5. Ajuste `CRM_API_BASE` para a origem HTTPS do servidor publicado.
-6. Inicie a API com `npm start` no ambiente de hospedagem.
-7. Instale o Ollama no PC e baixe o modelo local: `ollama run qwen3.5:4b`. A primeira execução faz o download, com alguns GB.
-8. Ajuste `LOCAL_AI_BASE_URL`, `LOCAL_AI_MODEL` e `LOCAL_AI_TIMEOUT_MS` no `.env` local se necessário. O padrão usa `127.0.0.1:11434`.
-9. No PC, execute `npm run messaging:worker`. Faça login manual nas contas solicitadas na janela visível do Chromium.
+4. Configure o mesmo `MESSAGING_WORKER_TOKEN` no servidor e no ambiente local.
+5. Ajuste `CRM_API_BASE` para a origem HTTPS da aplicação publicada.
+6. Inicie a API no ambiente de hospedagem.
+7. Execute `npm run messaging:worker` no PC e faça login manualmente nas contas solicitadas.
 
 ## Comportamento
 
-- O worker envia jobs de contato inicial, follow-up e resposta que já estejam na fila do CRM.
-- A entrada de DMs do Instagram e Facebook acontece no servidor pelo webhook `dm_received` do Upload-Post. O endpoint precisa estar publicado em HTTPS, e a inscrição, o segredo de assinatura e o token de caminho precisam estar configurados.
-- Com o provedor **Ollama local**, sugestões manuais e análises de novas respostas entram numa fila separada. O worker chama o Ollama no próprio PC; o servidor valida o JSON e, se a resposta for simples e segura, enfileira o envio na fila normal.
-- Com **OpenAI API**, o servidor processa as respostas usando `OPENAI_API_KEY`; esse caminho pode gerar cobrança.
-- A falha do Ollama não aciona a OpenAI automaticamente. O worker e o Ollama precisam estar ativos para processar tarefas locais.
-- Uma nova DM cancela follow-ups e respostas de IA que ainda estejam pendentes. A repetição de um webhook já recebido não cancela nem duplica uma resposta enfileirada.
-- O worker informa o estado de Instagram e Facebook por heartbeat e processa um job por vez por canal.
-- O intervalo e o limite diário são configuráveis por `MESSAGING_MIN_INTERVAL_MS` e `MESSAGING_DAILY_LIMIT`; os valores do exemplo são 60 segundos e 30 envios confirmados por dia.
-- Uma entrega incerta fica em estado `unknown` e não é reenviada automaticamente, para evitar duplicação.
+- O worker envia contatos iniciais, follow-ups e respostas que já estejam na fila do CRM.
+- A entrada de DMs do Instagram e Facebook chega ao servidor pelo webhook `dm_received` do Upload-Post. O endpoint precisa de HTTPS, inscrição no Upload-Post e segredos configurados.
+- As sugestões e classificações da Inbox são processadas online pelo servidor usando o provedor escolhido em Configurações. A chave `GEMINI_API_KEY` ou `OPENAI_API_KEY` fica apenas no ambiente do servidor; nunca no navegador nem no worker.
+- A Gemini API pode oferecer cota gratuita limitada, sujeita a limites variáveis. No plano gratuito, o conteúdo enviado pode ser usado para melhorar produtos; com faturamento ativo, a chamada pode ser cobrada. A assinatura Google AI Pro, por si só, não deve ser tratada como configuração de cobrança da API.
+- A resposta automática vem desligada por padrão. Quando ativada, só casos simples passam pelo filtro de segurança e entram na fila; decisões comerciais ficam para Paulo.
+- O worker local continua necessário para enviar DMs por interface. Se o PC ou o worker estiver desligado, o processamento online da IA ainda pode funcionar, mas o envio enfileirado aguarda.
+- O intervalo e o limite diário são configuráveis por `MESSAGING_MIN_INTERVAL_MS` e `MESSAGING_DAILY_LIMIT`; os valores de exemplo são 60 segundos e 30 envios confirmados por dia.
+- Uma entrega incerta fica como `unknown` e não é repetida automaticamente.
 - Login necessário, desafio, verificação ou restrição pausam o canal. O worker não tenta contornar esses estados.
-- O perfil persistente fica em `MESSAGING_BROWSER_PROFILE` ou numa pasta Vellae no perfil do usuário do sistema.
 
 ## Limitações atuais
 
-- O worker local precisa de um PC ligado. Para IA local, Ollama e worker precisam estar ativos; para envio por interface, também é necessário login manual no Chromium. Hospedar a API não mantém essas rotinas ativas quando o PC está desligado.
-- O worker de navegador é experimental; a interface das redes pode mudar. Valide um canal e uma conversa controlada antes de usar a cadência normal.
+- Para entrada de DMs e processamento da IA, a API hospedada precisa estar disponível. Para enviar mensagens pela interface, o PC precisa estar ligado e autenticado.
+- O worker de navegador é experimental; a interface das redes pode mudar. Faça um piloto controlado por canal.
 - A integração oficial suportada do Meta não automatiza DM fria. O adaptador de navegador não contorna login, desafio, CAPTCHA, limite ou restrição e não garante ausência de bloqueios.
 - Nenhum login social nem piloto de envio foi feito nesta branch.
