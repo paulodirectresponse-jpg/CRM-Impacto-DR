@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut as firebaseSignOut,
   onAuthStateChanged,
   User as FirebaseUser,
@@ -68,5 +70,5 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export { signInWithPopup, firebaseSignOut, onAuthStateChanged };
+export { signInWithPopup, signInWithRedirect, getRedirectResult, firebaseSignOut, onAuthStateChanged };
 export type { FirebaseUser };
