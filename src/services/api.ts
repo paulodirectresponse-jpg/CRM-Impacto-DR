@@ -624,11 +624,41 @@ export const api = {
   getConversationMessages: (conversationId: string, limit = 100) =>
     request<ConversationMessage[]>("/inbox/" + encodeURIComponent(conversationId) + "/messages?limit=" + limit),
 
-  suggestInboxReply: (conversationId: string) =>
-    request<InboxAiReplySuggestion>("/inbox/" + encodeURIComponent(conversationId) + "/ai-reply-suggestion", {
+  suggestInboxReply: async (conversationId: string): Promise<InboxAiReplySuggestion> => {
+    const started = await request<{
+      taskId?: string;
+      status?: string;
+      suggestion?: InboxAiReplySuggestion;
+    }>("/inbox/" + encodeURIComponent(conversationId) + "/ai-reply-suggestion", {
       method: "POST",
       body: JSON.stringify({}),
-    }),
+    });
+    if (started.suggestion) return started.suggestion;
+    if (!started.taskId) {
+      throw new ApiError("A tarefa de IA não foi iniciada.", 503, { code: "AI_TASK_NOT_CREATED" });
+    }
+
+    const deadline = Date.now() + 180000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const task = await request<{
+        taskId: string;
+        status: "pending" | "claimed" | "completed" | "failed";
+        suggestion?: InboxAiReplySuggestion;
+        error?: string;
+        errorCode?: string;
+      }>("/inbox/" + encodeURIComponent(conversationId) + "/ai-reply-tasks/" + encodeURIComponent(started.taskId));
+      if (task.status === "completed" && task.suggestion) return task.suggestion;
+      if (task.status === "failed") {
+        throw new ApiError(task.error || "A IA local não conseguiu gerar a resposta.", 503, { code: task.errorCode || "LOCAL_AI_FAILED" });
+      }
+    }
+    throw new ApiError(
+      "A IA local ainda não respondeu. Verifique se o Ollama e o worker estão ligados no PC.",
+      504,
+      { code: "LOCAL_AI_TIMEOUT" },
+    );
+  },
 
   markConversationRead: (conversationId: string) =>
     request<{ success: boolean }>("/inbox/" + encodeURIComponent(conversationId) + "/read", {
