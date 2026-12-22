@@ -4,9 +4,7 @@ import type {
   ChannelConnectionStatus,
   Conversation,
   ConversationMessage,
-  AiReplyTask,
   InboxAiAction,
-  InboxAiReplySuggestion,
   MessageChannel,
   MessageDirection,
   MessageStatus,
@@ -21,7 +19,6 @@ const conversations = adminDb.collection("conversations");
 const channelConnections = adminDb.collection("channelConnections");
 const outboundJobs = adminDb.collection("outboundJobs");
 const unmatchedInbound = adminDb.collection("unmatchedInbound");
-const aiReplyTasks = adminDb.collection("aiReplyTasks");
 
 function stripUndefinedDeep<T>(value: T): T {
   if (value === undefined || value === null || typeof value !== "object") return value;
@@ -60,10 +57,6 @@ function asMessage(id: string, data: Record<string, any>): ConversationMessage {
 
 function asJob(id: string, data: Record<string, any>): OutboundJob {
   return { ...data, id } as OutboundJob;
-}
-
-function asAiReplyTask(id: string, data: Record<string, any>): AiReplyTask {
-  return { ...data, id } as AiReplyTask;
 }
 
 export async function ensureConversation(input: {
@@ -127,150 +120,6 @@ export async function setConversationAiOutcome(input: {
     if (needsHuman) patch.status = "needs_human";
     transaction.set(ref, stripUndefinedDeep(patch), { merge: true });
     return true;
-  });
-}
-
-export async function enqueueAiReplyTask(input: {
-  conversationId: string;
-  inboundMessageId: string;
-  purpose: AiReplyTask["purpose"];
-  systemPrompt: string;
-  userPrompt: string;
-  idempotencyKey: string;
-}): Promise<{ task: AiReplyTask; duplicate: boolean }> {
-  if (!input.systemPrompt.trim() || !input.userPrompt.trim()) throw new Error("AI task prompts are required.");
-  if (!input.idempotencyKey.trim()) throw new Error("AI task idempotency key is required.");
-  const id = stableId("ai", input.idempotencyKey);
-  const ref = aiReplyTasks.doc(id);
-  const conversationRef = conversations.doc(input.conversationId);
-  const now = nowIso();
-
-  return adminDb.runTransaction(async (transaction) => {
-    const [conversationSnapshot, taskSnapshot] = await Promise.all([
-      transaction.get(conversationRef),
-      transaction.get(ref),
-    ]);
-    if (!conversationSnapshot.exists) throw new Error("Conversation not found.");
-    if (taskSnapshot.exists) {
-      const existing = asAiReplyTask(taskSnapshot.id, taskSnapshot.data() || {});
-      if (input.purpose === "manual_suggestion" && existing.status === "failed") {
-        const retried: AiReplyTask = {
-          ...existing,
-          status: "pending",
-          suggestion: undefined,
-          workerId: undefined,
-          claimedAt: undefined,
-          finishedAt: undefined,
-          errorCode: undefined,
-          errorMessage: undefined,
-          updatedAt: now,
-        };
-        transaction.set(ref, stripUndefinedDeep(retried));
-        return { task: retried, duplicate: false };
-      }
-      return { task: existing, duplicate: true };
-    }
-
-    const task: AiReplyTask = {
-      id,
-      conversationId: input.conversationId,
-      inboundMessageId: input.inboundMessageId,
-      purpose: input.purpose,
-      status: "pending",
-      systemPrompt: input.systemPrompt.slice(0, 12000),
-      userPrompt: input.userPrompt.slice(0, 40000),
-      createdAt: now,
-      updatedAt: now,
-    };
-    transaction.set(ref, stripUndefinedDeep(task));
-    return { task, duplicate: false };
-  });
-}
-
-export async function getAiReplyTask(id: string): Promise<AiReplyTask | null> {
-  const snapshot = await aiReplyTasks.doc(id).get();
-  return snapshot.exists ? asAiReplyTask(snapshot.id, snapshot.data() || {}) : null;
-}
-
-export async function claimPendingAiReplyTasks(input: {
-  workerId: string;
-  limit?: number;
-  now?: string;
-}): Promise<AiReplyTask[]> {
-  const now = input.now || nowIso();
-  const staleBefore = new Date(new Date(now).getTime() - 15 * 60 * 1000).toISOString();
-  const staleSnapshot = await aiReplyTasks.where("status", "==", "claimed").limit(100).get();
-  for (const doc of staleSnapshot.docs) {
-    await adminDb.runTransaction(async (transaction) => {
-      const currentSnapshot = await transaction.get(doc.ref);
-      if (!currentSnapshot.exists) return;
-      const current = asAiReplyTask(currentSnapshot.id, currentSnapshot.data() || {});
-      if (current.status === "claimed" && current.claimedAt && current.claimedAt < staleBefore) {
-        transaction.set(doc.ref, { status: "pending", workerId: null, claimedAt: null, updatedAt: now }, { merge: true });
-      }
-    });
-  }
-
-  const limit = Math.max(1, Math.min(input.limit || 1, 5));
-  const snapshot = await aiReplyTasks.where("status", "==", "pending").limit(100).get();
-  const due = snapshot.docs
-    .map((doc) => asAiReplyTask(doc.id, doc.data()))
-    .filter((task) => task.status === "pending")
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .slice(0, limit);
-  const claimed: AiReplyTask[] = [];
-
-  for (const candidate of due) {
-    const ref = aiReplyTasks.doc(candidate.id);
-    const task = await adminDb.runTransaction(async (transaction) => {
-      const currentSnapshot = await transaction.get(ref);
-      if (!currentSnapshot.exists) return null;
-      const current = asAiReplyTask(currentSnapshot.id, currentSnapshot.data() || {});
-      if (current.status !== "pending") return null;
-      const updated: AiReplyTask = {
-        ...current,
-        status: "claimed",
-        workerId: input.workerId,
-        claimedAt: now,
-        updatedAt: now,
-      };
-      transaction.set(ref, stripUndefinedDeep(updated));
-      return updated;
-    });
-    if (task) claimed.push(task);
-  }
-  return claimed;
-}
-
-export async function finishAiReplyTask(input: {
-  taskId: string;
-  workerId: string;
-  suggestion?: InboxAiReplySuggestion;
-  errorCode?: string;
-  errorMessage?: string;
-}): Promise<AiReplyTask> {
-  const ref = aiReplyTasks.doc(input.taskId);
-  const now = nowIso();
-  return adminDb.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(ref);
-    if (!snapshot.exists) throw new Error("AI reply task not found.");
-    const current = asAiReplyTask(snapshot.id, snapshot.data() || {});
-    if (current.status === "completed" || current.status === "failed") return current;
-    if (current.status !== "claimed" || current.workerId !== input.workerId) {
-      throw new Error("AI reply task is not claimed by this worker.");
-    }
-    const completed = Boolean(input.suggestion);
-    const updated: AiReplyTask = {
-      ...current,
-      status: completed ? "completed" : "failed",
-      suggestion: input.suggestion,
-      errorCode: completed ? undefined : (input.errorCode || "LOCAL_AI_FAILED"),
-      errorMessage: completed ? undefined : (input.errorMessage || "Ollama local não conseguiu gerar uma resposta.").slice(0, 500),
-      finishedAt: now,
-      updatedAt: now,
-    };
-    transaction.set(ref, stripUndefinedDeep(updated));
-    return updated;
   });
 }
 
