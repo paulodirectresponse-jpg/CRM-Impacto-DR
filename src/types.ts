@@ -331,7 +331,7 @@ export interface LossReason {
 
 export interface AppSettings {
   aiEnabled: boolean;
-  aiReplyProvider?: "ollama_local" | "openai_api";
+  aiReplyProvider?: "gemini_api" | "openai_api";
   aiAutoReplyEnabled?: boolean;
   geminiModel: string;
   openaiModel?: string;
