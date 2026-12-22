@@ -651,6 +651,21 @@ export const api = {
   getMessagingStatus: () =>
     request<ChannelConnectionStatus[]>("/integrations/messaging/status"),
 
+  getPushNotificationsConfig: () =>
+    request<{ configured: boolean; vapidKey: string | null }>("/notifications/config"),
+
+  registerPushDevice: (token: string, userAgent: string) =>
+    request<{ success: boolean }>("/notifications/devices", {
+      method: "POST",
+      body: JSON.stringify({ token, userAgent }),
+    }),
+
+  unregisterPushDevice: (token: string) =>
+    request<{ success: boolean; removed: boolean }>("/notifications/devices/current", {
+      method: "DELETE",
+      body: JSON.stringify({ token }),
+    }),
+
   // Downloads & Exports
   downloadLeadsCsv: async () => {
     const authHeaders = await getAuthHeaders();

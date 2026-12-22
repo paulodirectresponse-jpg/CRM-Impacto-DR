@@ -25,11 +25,13 @@ import {
   DollarSign,
   RotateCcw,
   Inbox,
+  Bell,
 } from "lucide-react";
 import { useCrm } from "../../context/CrmContext";
 import { AcceptanceTestResult, DailyGoal, LossReason, TrashItems, Lead, Script, Audience, ImportConfig } from "../../types";
 import { api } from "../../services/api";
 import { formatSaoPauloDateTime } from "../../utils/dateUtils";
+import { subscribeToWebPush, getCurrentWebPushToken, deleteCurrentWebPushToken } from "../../services/pushNotifications";
 import { ConfirmDeleteModal } from "../common/ConfirmDeleteModal";
 
 type SettingsTab = "ai" | "paid_traffic" | "loss_reasons" | "team" | "data_tests" | "trash";
@@ -62,6 +64,80 @@ export const SettingsView: React.FC = () => {
   const [geminiModel, setGeminiModel] = useState(settings?.geminiModel || "gpt-5.6-luna");
   const [minSample, setMinSample] = useState(settings?.minSampleForAiAnalysis || 5);
   const [isSavingAi, setIsSavingAi] = useState(false);
+
+  const [pushConfig, setPushConfig] = useState<{ configured: boolean; vapidKey: string | null } | null>(null);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushLoading, setPushLoading] = useState(true);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState("");
+
+  React.useEffect(() => {
+    let active = true;
+    api.getPushNotificationsConfig()
+      .then((configuration) => {
+        if (!active) return;
+        setPushConfig(configuration);
+        setPushEnabled(
+          window.localStorage.getItem("crm-push-notifications-enabled") === "1" &&
+          "Notification" in window &&
+          window.Notification.permission === "granted",
+        );
+      })
+      .catch((error: any) => {
+        if (active) setPushError(error?.message || "Não foi possível verificar as notificações.");
+      })
+      .finally(() => {
+        if (active) setPushLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const handleEnablePush = async () => {
+    setPushBusy(true);
+    setPushError("");
+    try {
+      if (!("Notification" in window)) throw new Error("Este navegador não oferece notificações web.");
+      const permission = window.Notification.permission === "granted"
+        ? "granted"
+        : await window.Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Permissão de notificação não concedida.");
+      const configuration = pushConfig || await api.getPushNotificationsConfig();
+      if (!configuration.configured || !configuration.vapidKey) {
+        throw new Error("A configuração Web Push do Firebase ainda não foi adicionada.");
+      }
+      const token = await subscribeToWebPush(configuration.vapidKey);
+      await api.registerPushDevice(token, navigator.userAgent);
+      window.localStorage.setItem("crm-push-notifications-enabled", "1");
+      setPushEnabled(true);
+      addToast({ type: "success", title: "Notificações ativadas neste dispositivo" });
+    } catch (error: any) {
+      const message = error?.message || "Não foi possível ativar as notificações.";
+      setPushError(message);
+      addToast({ type: "error", title: "Falha ao ativar notificações", message });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setPushBusy(true);
+    setPushError("");
+    try {
+      if (!pushConfig?.vapidKey) throw new Error("A chave Web Push não está disponível para remover este dispositivo.");
+      const token = await getCurrentWebPushToken(pushConfig.vapidKey);
+      if (token) await api.unregisterPushDevice(token);
+      await deleteCurrentWebPushToken();
+      window.localStorage.removeItem("crm-push-notifications-enabled");
+      setPushEnabled(false);
+      addToast({ type: "success", title: "Notificações desativadas neste dispositivo" });
+    } catch (error: any) {
+      const message = error?.message || "Não foi possível desativar as notificações.";
+      setPushError(message);
+      addToast({ type: "error", title: "Falha ao desativar notificações", message });
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   // Authorized Emails
   const [newEmail, setNewEmail] = useState("");
@@ -450,6 +526,39 @@ export const SettingsView: React.FC = () => {
           </p>
         </div>
       </div>
+
+      <section className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 shrink-0 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <Bell className="w-4 h-4" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-slate-900">Avisos de novas mensagens</h3>
+            <p className="text-xs text-slate-500 max-w-2xl">
+              Receba um aviso quando uma DM entrar pelo webhook, mesmo com esta aba fechada. O texto do cliente não aparece na notificação.
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {pushLoading
+                ? "Verificando configuração..."
+                : pushEnabled
+                  ? "Ativo neste navegador."
+                  : pushConfig?.configured
+                    ? "Cada navegador precisa ser ativado uma vez."
+                    : "Configuração do Firebase Web Push pendente para a etapa final."}
+            </p>
+            {pushError && <p className="text-[11px] text-rose-600">{pushError}</p>}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={pushEnabled ? handleDisablePush : handleEnablePush}
+          disabled={pushBusy || pushLoading || (!pushConfig?.configured && !pushEnabled)}
+          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        >
+          <Bell className="w-4 h-4" />
+          {pushBusy ? "Salvando..." : pushEnabled ? "Desativar neste dispositivo" : "Ativar neste dispositivo"}
+        </button>
+      </section>
 
       {/* Tabs Navigation */}
       <div className="flex items-center gap-1.5 p-1.5 bg-slate-200/60 rounded-xl max-w-full overflow-x-auto">

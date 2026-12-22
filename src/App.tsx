@@ -1,4 +1,5 @@
 import React from "react";
+import { listenForForegroundPush } from "./services/pushNotifications";
 import { CrmProvider, useCrm } from "./context/CrmContext";
 import { Header } from "./components/layout/Header";
 import { Sidebar } from "./components/layout/Sidebar";
@@ -22,7 +23,29 @@ import { SettingsView } from "./components/views/SettingsView";
 import { ShieldAlert, LogIn, LogOut, ShieldCheck } from "lucide-react";
 
 const AppContent: React.FC = () => {
-  const { activeTab, leadViewMode, navigateToLeads, session, firebaseUser, loginWithGoogle, logoutWithGoogle, loading } = useCrm();
+  const { activeTab, leadViewMode, navigateToLeads, setActiveTab, session, firebaseUser, loginWithGoogle, logoutWithGoogle, loading } = useCrm();
+
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "inbox") {
+      setActiveTab("inbox");
+    }
+  }, [setActiveTab]);
+
+  React.useEffect(() => {
+    if (!firebaseUser || !session?.isAuthorized) return;
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
+    void listenForForegroundPush()
+      .then((stopListening) => {
+        if (disposed) stopListening();
+        else unsubscribe = stopListening;
+      })
+      .catch((error: any) => console.warn("[Push] Notificações em primeiro plano indisponíveis:", error?.message || error));
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, [firebaseUser, session?.isAuthorized]);
 
   // 1. If not logged in with Google at all
   if (!firebaseUser && !loading) {

@@ -29,6 +29,8 @@ import { resolveUploadPostParticipant } from "./server/uploadPostMessaging";
 import { createServer as createViteServer } from "vite";
 import { store } from "./server/store";
 import { adminAuth } from "./server/firebaseAdmin";
+import firebaseConfig from "./firebase-applet-config.json";
+import { registerPushDevice, unregisterPushDevice, sendInboundMessagePush } from "./server/pushNotifications";
 import {
   analyzeProfilePrint,
   analyzeFunnelBottlenecks,
@@ -78,6 +80,51 @@ async function startServer() {
       console.log(`[API ${reqId}] ${req.method} ${req.path}`);
     }
     next();
+  });
+
+  // Root-scoped Firebase Messaging worker. These are public web config values;
+  // no Firebase Admin credentials are exposed to the browser.
+  app.get("/firebase-messaging-sw.js", (_req, res) => {
+    const publicFirebaseConfig = {
+      apiKey: firebaseConfig.apiKey,
+      authDomain: firebaseConfig.authDomain,
+      projectId: firebaseConfig.projectId,
+      storageBucket: firebaseConfig.storageBucket,
+      messagingSenderId: firebaseConfig.messagingSenderId,
+      appId: firebaseConfig.appId,
+    };
+    const source = `importScripts("https://www.gstatic.com/firebasejs/12.18.0/firebase-app-compat.js");
+importScripts("https://www.gstatic.com/firebasejs/12.18.0/firebase-messaging-compat.js");
+firebase.initializeApp(${JSON.stringify(publicFirebaseConfig)});
+const messaging = firebase.messaging();
+
+messaging.onBackgroundMessage((payload) => {
+  const data = payload.data || {};
+  self.registration.showNotification(data.title || "Nova resposta no CRM", {
+    body: data.body || "Uma nova mensagem chegou. Abra a Inbox para responder.",
+    tag: data.tag || "crm-inbox-inbound",
+    renotify: false,
+    data: { url: data.url || "/?tab=inbox" },
+  });
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || "/?tab=inbox", self.location.origin).href;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const current = windows.find((client) => client.url.startsWith(self.location.origin));
+    if (current) {
+      await current.navigate(url);
+      await current.focus();
+      return;
+    }
+    await self.clients.openWindow(url);
+  })());
+});`;
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.setHeader("Service-Worker-Allowed", "/");
+    res.type("application/javascript").send(source);
   });
 
   // Health check endpoint with real Firestore status
@@ -151,6 +198,44 @@ async function startServer() {
 
   const isOutboundJobKind = (value: unknown): value is OutboundJobKind =>
     value === "initial" || value === "follow_up_24h" || value === "follow_up_48h" || value === "reply";
+
+  app.get("/api/notifications/config", requireAuth, (_req, res) => {
+    const vapidKey = process.env.FIREBASE_WEB_PUSH_VAPID_KEY?.trim() || "";
+    res.json({ configured: Boolean(vapidKey), vapidKey: vapidKey || null });
+  });
+
+  app.post("/api/notifications/devices", requireAuth, async (req: AuthenticatedRequest, res) => {
+    const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+    if (token.length < 20 || token.length > 4096) {
+      return res.status(400).json({ error: "Token de notificação inválido.", code: "VALIDATION_ERROR" });
+    }
+    if (!req.user) return res.sendStatus(401);
+    try {
+      await registerPushDevice({
+        token,
+        userId: req.user.uid,
+        userEmail: req.user.email,
+        userAgent: typeof req.body?.userAgent === "string" ? req.body.userAgent.slice(0, 500) : undefined,
+      });
+      return res.status(201).json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message, code: "PUSH_DEVICE_REGISTER_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.delete("/api/notifications/devices/current", requireAuth, async (req: AuthenticatedRequest, res) => {
+    const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+    if (token.length < 20 || token.length > 4096) {
+      return res.status(400).json({ error: "Token de notificação inválido.", code: "VALIDATION_ERROR" });
+    }
+    if (!req.user) return res.sendStatus(401);
+    try {
+      const removed = await unregisterPushDevice(token, req.user.uid);
+      return res.json({ success: true, removed });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message, code: "PUSH_DEVICE_UNREGISTER_FAILED", requestId: req.requestId });
+    }
+  });
 
   async function applyAiSuggestionToInbound(
     conversation: Conversation,
@@ -309,6 +394,12 @@ async function startServer() {
     const performedBy = input.performedBy || "Worker de Mensageria";
 
     if (!result.duplicate) {
+      try {
+        await sendInboundMessagePush();
+      } catch (pushError: any) {
+        console.error("[Push] Falha ao notificar nova mensagem:", pushError?.message || pushError);
+      }
+
       let currentLead = store.getLeadById(lead.id);
       if (currentLead?.isArchived) {
         await store.archiveLead(currentLead.id, false, performedBy);
