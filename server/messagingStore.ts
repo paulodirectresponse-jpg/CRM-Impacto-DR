@@ -449,7 +449,7 @@ export async function finishOutboundJob(input: {
     }
     if (input.outcome === "sent" && current.kind === "initial" && current.followUps?.length) {
       for (const followUp of current.followUps) {
-        const delayHours = followUp.kind === "follow_up_24h" ? 24 : 72;
+        const delayHours = followUp.kind === "follow_up_24h" ? 24 : 48;
         const scheduledAt = new Date(new Date(now).getTime() + delayHours * 60 * 60 * 1000).toISOString();
         const idempotencyKey = digest(current.idempotencyKey + ":" + followUp.kind);
         const followJobId = stableId("job", "sequence:" + current.id + ":" + followUp.kind);
