@@ -143,7 +143,7 @@ function getDefaultSettings(): AppSettings {
   return {
     aiEnabled: true,
     aiAutoReplyEnabled: false,
-    aiReplyProvider: "ollama_local",
+    aiReplyProvider: "gemini_api",
     geminiModel: "gpt-5.6-luna",
     authorizedEmails: envEmails.length > 0 ? envEmails : ["ferramentaas.1@gmail.com", "paulo.direct.response@gmail.com"],
     defaultDailyTarget: 0,
