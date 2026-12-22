@@ -551,7 +551,7 @@ async function startServer() {
           purpose: "manual_suggestion",
           systemPrompt: prompt.systemPrompt,
           userPrompt: prompt.userPrompt,
-          idempotencyKey: "manual-inbox-suggestion:" + conversation.id + ":" + latest.id + ":" + Date.now() + ":" + Math.random().toString(36).slice(2),
+          idempotencyKey: "manual-inbox-suggestion:" + conversation.id + ":" + latest.id,
         });
         return res.status(202).json({ taskId: queued.task.id, status: queued.task.status });
       }
@@ -779,7 +779,7 @@ async function startServer() {
       const workerId = typeof req.body?.workerId === "string" ? req.body.workerId.trim() : "";
       if (!workerId) return res.status(400).json({ error: "Identificador do worker obrigatório.", code: "VALIDATION_ERROR" });
 
-      let task;
+      let task: Awaited<ReturnType<typeof finishAiReplyTask>>;
       if (typeof req.body?.rawOutput === "string" && req.body.rawOutput.trim()) {
         try {
           const suggestion = parseInboxAiReplySuggestion(req.body.rawOutput.slice(0, 10000));
