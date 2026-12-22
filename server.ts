@@ -4,10 +4,6 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   appendMessage,
   cancelPendingFollowUps,
-  claimPendingAiReplyTasks,
-  enqueueAiReplyTask,
-  finishAiReplyTask,
-  getAiReplyTask,
   cancelPendingAiReplies,
   claimDueOutboundJobs,
   closeConversationIfDue,
@@ -41,9 +37,7 @@ import {
   generateAudienceWithAi,
   generateScriptWithAi,
   generateImportStrategyWithAi,
-  buildInboxAiReplyRequest,
   generateInboxReplySuggestion,
-  parseInboxAiReplySuggestion,
 } from "./server/ai";
 
 export interface AuthenticatedRequest extends Request {
@@ -253,21 +247,27 @@ async function startServer() {
       })),
     };
 
-    if (settings.aiReplyProvider !== "openai_api") {
-      const prompt = buildInboxAiReplyRequest(aiInput);
-      await enqueueAiReplyTask({
+    const provider = settings.aiReplyProvider === "openai_api" ? "openai_api" : "gemini_api";
+    const generated = await generateInboxReplySuggestion(aiInput, provider);
+    if (!generated.success || !generated.suggestion) {
+      const reason = generated.error || "A API online não conseguiu analisar a resposta.";
+      const firstHandling = await setConversationAiOutcome({
         conversationId: conversation.id,
         inboundMessageId: inboundMessage.id,
-        purpose: "automatic_reply",
-        systemPrompt: prompt.systemPrompt,
-        userPrompt: prompt.userPrompt,
-        idempotencyKey: "automatic-inbound-reply:" + inboundMessage.id,
+        action: "handoff",
+        reason,
       });
-      return null;
+      if (firstHandling) {
+        await store.logActivity({
+          leadId: conversation.leadId,
+          type: "note_added",
+          title: "Resposta da IA precisa de revisão",
+          description: reason,
+          performedBy: "IA de Atendimento",
+        });
+      }
+      return { action: "handoff", queued: false };
     }
-
-    const generated = await generateInboxReplySuggestion(aiInput, process.env.OPENAI_MODEL || "gpt-5.6-luna");
-    if (!generated.success || !generated.suggestion) return null;
     return applyAiSuggestionToInbound(conversation, inboundMessage, generated.suggestion);
   }
 
@@ -543,44 +543,14 @@ async function startServer() {
         })),
       };
 
-      if (settings.aiReplyProvider !== "openai_api") {
-        const prompt = buildInboxAiReplyRequest(aiInput);
-        const queued = await enqueueAiReplyTask({
-          conversationId: conversation.id,
-          inboundMessageId: latest.id,
-          purpose: "manual_suggestion",
-          systemPrompt: prompt.systemPrompt,
-          userPrompt: prompt.userPrompt,
-          idempotencyKey: "manual-inbox-suggestion:" + conversation.id + ":" + latest.id,
-        });
-        return res.status(202).json({ taskId: queued.task.id, status: queued.task.status });
-      }
-
-      const result = await generateInboxReplySuggestion(aiInput, process.env.OPENAI_MODEL || "gpt-5.6-luna");
+      const provider = settings.aiReplyProvider === "openai_api" ? "openai_api" : "gemini_api";
+      const result = await generateInboxReplySuggestion(aiInput, provider);
       if (!result.success || !result.suggestion) {
         return res.status(503).json({ error: result.error || "Não foi possível sugerir uma resposta.", code: "AI_UNAVAILABLE" });
       }
       return res.json(result.suggestion);
     } catch (err: any) {
       return res.status(500).json({ error: err.message || "Falha ao gerar sugestão de resposta.", code: "AI_REPLY_SUGGESTION_FAILED", requestId: req.requestId });
-    }
-  });
-
-  app.get("/api/inbox/:conversationId/ai-reply-tasks/:taskId", requireAuth, async (req, res) => {
-    try {
-      const task = await getAiReplyTask(req.params.taskId);
-      if (!task || task.conversationId !== req.params.conversationId || task.purpose !== "manual_suggestion") {
-        return res.status(404).json({ error: "Tarefa de resposta não encontrada.", code: "AI_TASK_NOT_FOUND" });
-      }
-      return res.json({
-        taskId: task.id,
-        status: task.status,
-        suggestion: task.status === "completed" ? task.suggestion : undefined,
-        error: task.status === "failed" ? (task.errorMessage || "A IA local não conseguiu gerar uma resposta.") : undefined,
-        errorCode: task.status === "failed" ? task.errorCode : undefined,
-      });
-    } catch (err: any) {
-      return res.status(500).json({ error: err.message || "Falha ao consultar a tarefa de IA.", code: "AI_TASK_READ_FAILED", requestId: req.requestId });
     }
   });
 
@@ -759,78 +729,6 @@ async function startServer() {
     } catch (err: any) {
       console.error("[Upload-Post] Falha ao processar DM recebida:", err?.message || err);
       return res.status(500).json({ error: "Não foi possível registrar a mensagem recebida." });
-    }
-  });
-
-  // Local AI jobs are claimed by the desktop worker; model calls stay on that computer.
-  app.post("/api/internal/ai/reply-tasks/claim", requireMessagingWorker, async (req, res) => {
-    try {
-      const workerId = typeof req.body?.workerId === "string" ? req.body.workerId.trim() : "";
-      if (!workerId) return res.status(400).json({ error: "Identificador do worker obrigatório.", code: "VALIDATION_ERROR" });
-      const jobs = await claimPendingAiReplyTasks({ workerId, limit: Number(req.body?.limit) || 1 });
-      return res.json({ jobs });
-    } catch (err: any) {
-      return res.status(500).json({ error: err.message || "Falha ao buscar tarefas locais de IA.", code: "AI_TASK_CLAIM_FAILED" });
-    }
-  });
-
-  app.post("/api/internal/ai/reply-tasks/:taskId/finish", requireMessagingWorker, async (req, res) => {
-    try {
-      const workerId = typeof req.body?.workerId === "string" ? req.body.workerId.trim() : "";
-      if (!workerId) return res.status(400).json({ error: "Identificador do worker obrigatório.", code: "VALIDATION_ERROR" });
-
-      let task: Awaited<ReturnType<typeof finishAiReplyTask>>;
-      if (typeof req.body?.rawOutput === "string" && req.body.rawOutput.trim()) {
-        try {
-          const suggestion = parseInboxAiReplySuggestion(req.body.rawOutput.slice(0, 10000));
-          task = await finishAiReplyTask({ taskId: req.params.taskId, workerId, suggestion });
-        } catch {
-          task = await finishAiReplyTask({
-            taskId: req.params.taskId,
-            workerId,
-            errorCode: "AI_OUTPUT_INVALID",
-            errorMessage: "O modelo local devolveu uma resposta fora do formato esperado.",
-          });
-        }
-      } else {
-        task = await finishAiReplyTask({
-          taskId: req.params.taskId,
-          workerId,
-          errorCode: typeof req.body?.errorCode === "string" ? req.body.errorCode.slice(0, 100) : "LOCAL_AI_FAILED",
-          errorMessage: typeof req.body?.errorMessage === "string" ? req.body.errorMessage.slice(0, 500) : "O processamento local falhou.",
-        });
-      }
-
-      let handled = false;
-      if (task.purpose === "automatic_reply") {
-        const conversation = await getConversation(task.conversationId);
-        const messages = conversation ? await listMessages(conversation.id, 60) : [];
-        const inbound = messages.find((message) => message.id === task.inboundMessageId && message.direction === "inbound");
-        if (conversation && inbound && task.status === "completed" && task.suggestion) {
-          handled = Boolean(await applyAiSuggestionToInbound(conversation, inbound, task.suggestion));
-        } else if (conversation && inbound && task.status === "failed") {
-          const firstHandling = await setConversationAiOutcome({
-            conversationId: conversation.id,
-            inboundMessageId: inbound.id,
-            action: "handoff",
-            reason: "A IA local falhou; revise e responda manualmente.",
-          });
-          if (firstHandling) {
-            await store.logActivity({
-              leadId: conversation.leadId,
-              type: "note_added",
-              title: "Resposta da IA local precisa de revisão",
-              description: task.errorMessage || "A IA local não conseguiu processar a resposta.",
-              performedBy: "IA de Atendimento",
-            });
-          }
-          handled = firstHandling;
-        }
-      }
-
-      return res.json({ taskId: task.id, status: task.status, handled });
-    } catch (err: any) {
-      return res.status(400).json({ error: err.message || "Falha ao concluir tarefa local de IA.", code: "AI_TASK_FINISH_FAILED" });
     }
   });
 
