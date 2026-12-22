@@ -58,6 +58,7 @@ export const SettingsView: React.FC = () => {
   // AI Settings
   const [aiEnabled, setAiEnabled] = useState(settings?.aiEnabled ?? true);
   const [aiAutoReplyEnabled, setAiAutoReplyEnabled] = useState(settings?.aiAutoReplyEnabled ?? false);
+  const [aiReplyProvider, setAiReplyProvider] = useState<"ollama_local" | "openai_api">(settings?.aiReplyProvider || "ollama_local");
   const [geminiModel, setGeminiModel] = useState(settings?.geminiModel || "gpt-5.6-luna");
   const [minSample, setMinSample] = useState(settings?.minSampleForAiAnalysis || 5);
   const [isSavingAi, setIsSavingAi] = useState(false);
@@ -296,6 +297,7 @@ export const SettingsView: React.FC = () => {
       await api.updateSettings({
         aiEnabled,
         aiAutoReplyEnabled: aiEnabled && aiAutoReplyEnabled,
+        aiReplyProvider,
         geminiModel,
         minSampleForAiAnalysis: minSample,
       });
@@ -429,7 +431,7 @@ export const SettingsView: React.FC = () => {
     (trashData.importConfigs?.length || trashData.configs?.length || 0);
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode; badge?: string }[] = [
-    { id: "ai", label: "Inteligência Artificial (OpenAI)", icon: <Sparkles className="w-4 h-4" />, badge: aiEnabled ? "Ativa" : "Off" },
+    { id: "ai", label: "Inteligência Artificial", icon: <Sparkles className="w-4 h-4" />, badge: aiEnabled ? "Ativa" : "Off" },
     { id: "paid_traffic", label: "Tráfego Pago & ROI", icon: <TrendingUp className="w-4 h-4" /> },
     { id: "loss_reasons", label: "Motivos de Perda", icon: <Archive className="w-4 h-4" />, badge: `${(lossReasons || []).filter(r => r.isActive).length}` },
     { id: "team", label: "Equipe & Acessos", icon: <ShieldCheck className="w-4 h-4" />, badge: `${(authorizedEmails || []).length}` },
@@ -623,9 +625,9 @@ export const SettingsView: React.FC = () => {
             <div className="flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-indigo-600" />
               <div>
-                <h3 className="font-bold text-sm text-slate-900">Motor de Inteligência Artificial (OpenAI)</h3>
+                <h3 className="font-bold text-sm text-slate-900">Motor de Inteligência Artificial</h3>
                 <p className="text-xs text-slate-500">
-                  Qualificação automática de prints, criação de nichos, scripts persuasivos e diagnósticos
+                  Escolha o processamento das respostas da Inbox. Os demais recursos de IA continuam usando a configuração OpenAI existente.
                 </p>
               </div>
             </div>
@@ -642,6 +644,27 @@ export const SettingsView: React.FC = () => {
             >
               {aiEnabled ? "✓ IA Ativa" : "IA Desativada"}
             </button>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+            <label className="block font-semibold text-slate-800 mb-1">Processamento das respostas da Inbox</label>
+            <select
+              value={aiReplyProvider}
+              onChange={(e) => setAiReplyProvider(e.target.value as "ollama_local" | "openai_api")}
+              className="w-full max-w-xl border border-slate-300 rounded-lg px-3 py-2 bg-white text-xs focus:ring-2 focus:ring-indigo-500 outline-hidden font-medium"
+            >
+              <option value="ollama_local">Local no PC com Ollama (sem custo por chamada)</option>
+              <option value="openai_api">OpenAI API (custo conforme uso)</option>
+            </select>
+            {aiReplyProvider === "ollama_local" ? (
+              <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-slate-600">
+                O worker processa as mensagens no PC. Instale o Ollama e baixe o modelo uma vez com <code className="rounded bg-white px-1">ollama run qwen3.5:4b</code>. O PC e o worker precisam estar ligados para gerar respostas. Se o Ollama falhar, o CRM não troca para uma API paga.
+              </p>
+            ) : (
+              <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-amber-800">
+                Usa a chave <code className="rounded bg-white px-1">OPENAI_API_KEY</code> configurada no servidor e pode gerar cobrança. A chave não é salva neste formulário.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between">
