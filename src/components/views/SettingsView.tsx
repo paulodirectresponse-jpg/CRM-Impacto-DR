@@ -58,7 +58,7 @@ export const SettingsView: React.FC = () => {
   // AI Settings
   const [aiEnabled, setAiEnabled] = useState(settings?.aiEnabled ?? true);
   const [aiAutoReplyEnabled, setAiAutoReplyEnabled] = useState(settings?.aiAutoReplyEnabled ?? false);
-  const [aiReplyProvider, setAiReplyProvider] = useState<"ollama_local" | "openai_api">(settings?.aiReplyProvider || "ollama_local");
+  const [aiReplyProvider, setAiReplyProvider] = useState<"gemini_api" | "openai_api">(settings?.aiReplyProvider === "openai_api" ? "openai_api" : "gemini_api");
   const [geminiModel, setGeminiModel] = useState(settings?.geminiModel || "gpt-5.6-luna");
   const [minSample, setMinSample] = useState(settings?.minSampleForAiAnalysis || 5);
   const [isSavingAi, setIsSavingAi] = useState(false);
@@ -650,19 +650,19 @@ export const SettingsView: React.FC = () => {
             <label className="block font-semibold text-slate-800 mb-1">Processamento das respostas da Inbox</label>
             <select
               value={aiReplyProvider}
-              onChange={(e) => setAiReplyProvider(e.target.value as "ollama_local" | "openai_api")}
+              onChange={(e) => setAiReplyProvider(e.target.value as "gemini_api" | "openai_api")}
               className="w-full max-w-xl border border-slate-300 rounded-lg px-3 py-2 bg-white text-xs focus:ring-2 focus:ring-indigo-500 outline-hidden font-medium"
             >
-              <option value="ollama_local">Local no PC com Ollama (sem custo por chamada)</option>
-              <option value="openai_api">OpenAI API (custo conforme uso)</option>
+              <option value="gemini_api">Gemini API online (cota gratuita limitada)</option>
+              <option value="openai_api">OpenAI API online (custo conforme uso)</option>
             </select>
-            {aiReplyProvider === "ollama_local" ? (
-              <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-slate-600">
-                O worker processa as mensagens no PC. Instale o Ollama e baixe o modelo uma vez com <code className="rounded bg-white px-1">ollama run qwen3.5:4b</code>. O PC e o worker precisam estar ligados para gerar respostas. Se o Ollama falhar, o CRM não troca para uma API paga.
+            {aiReplyProvider === "gemini_api" ? (
+              <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-amber-800">
+                Usa <code className="rounded bg-white px-1">GEMINI_API_KEY</code> e <code className="rounded bg-white px-1">GEMINI_MODEL</code> no servidor. A cota gratuita tem limites variáveis. No plano gratuito, a Google pode usar o conteúdo para melhorar produtos; se houver faturamento ativo no projeto, o uso pode ser cobrado. A chave não é salva neste formulário.
               </p>
             ) : (
               <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-amber-800">
-                Usa a chave <code className="rounded bg-white px-1">OPENAI_API_KEY</code> configurada no servidor e pode gerar cobrança. A chave não é salva neste formulário.
+                Usa <code className="rounded bg-white px-1">OPENAI_API_KEY</code> no servidor e pode gerar cobrança. A chave não é salva neste formulário.
               </p>
             )}
           </div>
@@ -671,7 +671,7 @@ export const SettingsView: React.FC = () => {
             <div>
               <p className="text-xs font-bold text-amber-950">Responder automaticamente em casos simples</p>
               <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-amber-900/80">
-                Quando ativado, respostas curtas de interesse podem entrar automaticamente na fila. Preço, negociação, prazo, pagamento, reclamação e pedido de prévia sem link ficam marcados para sua revisão. Exige worker de mensagens ativo.
+                Quando ativado, respostas curtas de interesse podem entrar automaticamente na fila. Preço, negociação, prazo, pagamento, reclamação e pedido de prévia sem link ficam marcados para sua revisão. A IA processa no servidor; o worker de mensagens é necessário para enviar.
               </p>
               {!aiEnabled && <p className="mt-1 text-[11px] font-semibold text-rose-700">Ative a IA para habilitar esta opção.</p>}
             </div>
