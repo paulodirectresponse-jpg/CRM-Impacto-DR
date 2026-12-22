@@ -5,96 +5,274 @@
       "description": "Lead profile and sales lifecycle state in the prospecting CRM",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "source": { "type": "string", "enum": ["active", "paid"] },
-        "instagramUrl": { "type": "string" },
-        "instagramUsernameNormalized": { "type": "string" },
-        "temporaryLabel": { "type": "string" },
-        "audienceId": { "type": "string" },
-        "manualClass": { "type": "string", "enum": ["A", "B", "C"] },
-        "aiClass": { "type": "string", "enum": ["A", "B", "C"] },
-        "aiAnalysis": { "type": "string" },
-        "status": { "type": "string" },
-        "testStatus": { "type": "string" },
-        "scriptVersionId": { "type": "string" },
-        "notes": { "type": "string" },
-        "lossReasonId": { "type": "string" },
-        "lossReasonOtherText": { "type": "string" },
-        "paidCampaign": { "type": "string" },
-        "adCreative": { "type": "string" },
-        "adCost": { "type": "number" },
-        "customerData": { "type": "object" },
-        "stageDates": { "type": "object" },
-        "testDates": { "type": "object" },
-        "firstContactSnapshot": { "type": "object" },
-        "version": { "type": "number" },
-        "isArchived": { "type": "boolean" },
-        "duplicateOverride": { "type": "boolean" },
-        "createdAt": { "type": "string" },
-        "updatedAt": { "type": "string" }
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "active",
+            "paid"
+          ]
+        },
+        "instagramUrl": {
+          "type": "string"
+        },
+        "instagramUsernameNormalized": {
+          "type": "string"
+        },
+        "temporaryLabel": {
+          "type": "string"
+        },
+        "audienceId": {
+          "type": "string"
+        },
+        "manualClass": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "C"
+          ]
+        },
+        "aiClass": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "C"
+          ]
+        },
+        "aiAnalysis": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "testStatus": {
+          "type": "string"
+        },
+        "scriptVersionId": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "lossReasonId": {
+          "type": "string"
+        },
+        "lossReasonOtherText": {
+          "type": "string"
+        },
+        "paidCampaign": {
+          "type": "string"
+        },
+        "adCreative": {
+          "type": "string"
+        },
+        "adCost": {
+          "type": "number"
+        },
+        "customerData": {
+          "type": "object"
+        },
+        "stageDates": {
+          "type": "object"
+        },
+        "testDates": {
+          "type": "object"
+        },
+        "firstContactSnapshot": {
+          "type": "object"
+        },
+        "version": {
+          "type": "number"
+        },
+        "isArchived": {
+          "type": "boolean"
+        },
+        "duplicateOverride": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "facebookUrl": {
+          "type": "string",
+          "description": "Public Facebook profile or page URL used for prospecting"
+        },
+        "websiteUrl": {
+          "type": "string",
+          "description": "Company or SaaS website"
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Company or product name"
+        },
+        "primaryChannel": {
+          "type": "string",
+          "enum": [
+            "instagram",
+            "facebook"
+          ],
+          "description": "Preferred channel for the initial prospecting contact"
+        }
       },
-      "required": ["id", "source", "status", "testStatus", "version", "isArchived", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "source",
+        "status",
+        "testStatus",
+        "version",
+        "isArchived",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "Audience": {
       "title": "Audience",
       "description": "Niche target definition with classification criteria",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "description": { "type": "string" },
-        "criteriaA": { "type": "string" },
-        "criteriaB": { "type": "string" },
-        "criteriaC": { "type": "string" },
-        "aiInstructions": { "type": "string" },
-        "isActive": { "type": "boolean" },
-        "createdAt": { "type": "string" },
-        "updatedAt": { "type": "string" }
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "criteriaA": {
+          "type": "string"
+        },
+        "criteriaB": {
+          "type": "string"
+        },
+        "criteriaC": {
+          "type": "string"
+        },
+        "aiInstructions": {
+          "type": "string"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
       },
-      "required": ["id", "name", "isActive", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "name",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "Script": {
       "title": "Script",
       "description": "Outreach copy version linked to an audience",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "baseName": { "type": "string" },
-        "audienceId": { "type": "string" },
-        "version": { "type": "number" },
-        "content": { "type": "string" },
-        "isLocked": { "type": "boolean" },
-        "isActive": { "type": "boolean" },
-        "creationMode": { "type": "string" },
-        "createdAt": { "type": "string" },
-        "updatedAt": { "type": "string" }
+        "id": {
+          "type": "string"
+        },
+        "baseName": {
+          "type": "string"
+        },
+        "audienceId": {
+          "type": "string"
+        },
+        "version": {
+          "type": "number"
+        },
+        "content": {
+          "type": "string"
+        },
+        "isLocked": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "creationMode": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
       },
-      "required": ["id", "baseName", "audienceId", "version", "content", "isActive", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "baseName",
+        "audienceId",
+        "version",
+        "content",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "LossReason": {
       "title": "LossReason",
       "description": "Configurable loss reason item",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "isOther": { "type": "boolean" },
-        "isActive": { "type": "boolean" }
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "isOther": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        }
       },
-      "required": ["id", "name", "isActive"]
+      "required": [
+        "id",
+        "name",
+        "isActive"
+      ]
     },
     "AppSettings": {
       "title": "AppSettings",
       "description": "Global CRM application configuration and authorization settings",
       "type": "object",
       "properties": {
-        "aiEnabled": { "type": "boolean" },
-        "geminiModel": { "type": "string" },
-        "authorizedEmails": { "type": "array" },
-        "defaultDailyTarget": { "type": "number" },
-        "dailyActiveGoal": { "type": "number" },
-        "audienceTargets": { "type": "object" },
-        "minSampleForAiAnalysis": { "type": "number" }
+        "aiEnabled": {
+          "type": "boolean"
+        },
+        "geminiModel": {
+          "type": "string"
+        },
+        "authorizedEmails": {
+          "type": "array"
+        },
+        "defaultDailyTarget": {
+          "type": "number"
+        },
+        "dailyActiveGoal": {
+          "type": "number"
+        },
+        "audienceTargets": {
+          "type": "object"
+        },
+        "minSampleForAiAnalysis": {
+          "type": "number"
+        }
       }
     },
     "MonthlyPlan": {
@@ -102,15 +280,306 @@
       "description": "Monthly prospecting strategy, target breakdown and team distribution",
       "type": "object",
       "properties": {
-        "monthKey": { "type": "string" },
-        "monthlyTarget": { "type": "number" },
-        "dailyTarget": { "type": "number" },
-        "workingDays": { "type": "number" },
-        "audienceBreakdown": { "type": "object" },
-        "teamDistribution": { "type": "object" },
-        "updatedAt": { "type": "string" }
+        "monthKey": {
+          "type": "string"
+        },
+        "monthlyTarget": {
+          "type": "number"
+        },
+        "dailyTarget": {
+          "type": "number"
+        },
+        "workingDays": {
+          "type": "number"
+        },
+        "audienceBreakdown": {
+          "type": "object"
+        },
+        "teamDistribution": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
       },
-      "required": ["monthKey", "monthlyTarget", "dailyTarget"]
+      "required": [
+        "monthKey",
+        "monthlyTarget",
+        "dailyTarget"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "One lead thread per messaging channel",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "leadId": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "instagram",
+            "facebook"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "waiting_reply",
+            "needs_human",
+            "paused",
+            "closed"
+          ]
+        },
+        "externalThreadId": {
+          "type": "string"
+        },
+        "lastMessageAt": {
+          "type": "string"
+        },
+        "lastInboundAt": {
+          "type": "string"
+        },
+        "lastOutboundAt": {
+          "type": "string"
+        },
+        "unreadCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short preview of the latest message"
+        }
+      },
+      "required": [
+        "id",
+        "leadId",
+        "channel",
+        "status",
+        "unreadCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Message": {
+      "title": "Conversation message",
+      "description": "A message stored within a conversation",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "leadId": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "instagram",
+            "facebook"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "inbound",
+            "outbound"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "sent",
+            "received",
+            "failed",
+            "unknown",
+            "cancelled"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "externalMessageId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "sentAt": {
+          "type": "string"
+        },
+        "receivedAt": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "errorMessage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "conversationId",
+        "leadId",
+        "channel",
+        "direction",
+        "status",
+        "text",
+        "createdAt"
+      ]
+    },
+    "OutboundJob": {
+      "title": "Outbound message job",
+      "description": "Idempotent scheduled job for a first message, reply, or follow-up",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "leadId": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "instagram",
+            "facebook"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "initial",
+            "follow_up_24h",
+            "follow_up_48h",
+            "reply"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "claimed",
+            "sent",
+            "failed",
+            "unknown",
+            "cancelled"
+          ]
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "scheduledAt": {
+          "type": "string"
+        },
+        "idempotencyKey": {
+          "type": "string"
+        },
+        "attemptCount": {
+          "type": "number"
+        },
+        "workerId": {
+          "type": "string"
+        },
+        "claimedAt": {
+          "type": "string"
+        },
+        "finishedAt": {
+          "type": "string"
+        },
+        "externalMessageId": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "errorMessage": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "conversationId",
+        "leadId",
+        "channel",
+        "kind",
+        "status",
+        "messageId",
+        "text",
+        "scheduledAt",
+        "idempotencyKey",
+        "attemptCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChannelConnection": {
+      "title": "Messaging channel connection",
+      "description": "Non-secret operational health for a channel worker",
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "enum": [
+            "instagram",
+            "facebook"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "connected",
+            "disconnected",
+            "needs_login",
+            "error"
+          ]
+        },
+        "lastHeartbeatAt": {
+          "type": "string"
+        },
+        "lastErrorCode": {
+          "type": "string"
+        },
+        "lastErrorMessage": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "status",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -137,6 +606,22 @@
     "/monthlyPlans/{monthKey}": {
       "schema": "MonthlyPlan",
       "description": "Monthly planning and quota breakdowns"
+    },
+    "/conversations/{conversationId}": {
+      "schema": "Conversation",
+      "description": "Per-lead conversation state"
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": "Message",
+      "description": "Messages ordered within a conversation"
+    },
+    "/outboundJobs/{jobId}": {
+      "schema": "OutboundJob",
+      "description": "Idempotent outbound queue and follow-up schedule"
+    },
+    "/channelConnections/{channel}": {
+      "schema": "ChannelConnection",
+      "description": "Channel worker status; credentials are stored elsewhere"
     }
   }
 }

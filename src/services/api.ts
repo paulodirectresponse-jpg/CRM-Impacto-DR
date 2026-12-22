@@ -17,6 +17,7 @@ import {
   ImportBatch,
 } from "../types";
 import { auth } from "../lib/firebase";
+import type { ChannelConnectionStatus, Conversation, ConversationMessage, InboxAiReplySuggestion, MessageChannel, OutboundJobKind, UnmatchedInboundMessage } from "../messaging/types";
 
 const API_BASE = "/api";
 
@@ -150,6 +151,10 @@ export const api = {
     instagramUsername?: string;
     temporaryLabel?: string;
     instagramUrl?: string;
+    facebookUrl?: string;
+    websiteUrl?: string;
+    companyName?: string;
+    primaryChannel?: import("../types").ProspectingChannel;
     manualClass: import("../types").OperationalClass;
     audienceId: string;
     scriptVersionId?: string;
@@ -590,6 +595,75 @@ export const api = {
   refreshImportBatch: (id: string) =>
     request<import("../types").ImportBatch>(`/import-batches/${id}/refresh`, {
       method: "POST",
+    }),
+
+  // CRM Inbox & outbound messages
+  getInbox: (filters: { channel?: MessageChannel; status?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (filters.channel) params.set("channel", filters.channel);
+    if (filters.status) params.set("status", filters.status);
+    if (filters.limit) params.set("limit", String(filters.limit));
+    return request<Array<Conversation & { lead?: Lead | null }>>("/inbox?" + params.toString());
+  },
+
+  createConversation: (leadId: string, channel: MessageChannel) =>
+    request<Conversation>("/leads/" + encodeURIComponent(leadId) + "/conversations/" + channel, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  getUnmatchedInboundMessages: () =>
+    request<UnmatchedInboundMessage[]>("/inbox/unmatched"),
+
+  linkUnmatchedInboundMessage: (messageId: string, leadId: string) =>
+    request<{ conversationId: string; duplicate: boolean; unmatched: UnmatchedInboundMessage | null }>(
+      "/inbox/unmatched/" + encodeURIComponent(messageId) + "/link",
+      { method: "POST", body: JSON.stringify({ leadId }) },
+    ),
+
+  getConversationMessages: (conversationId: string, limit = 100) =>
+    request<ConversationMessage[]>("/inbox/" + encodeURIComponent(conversationId) + "/messages?limit=" + limit),
+
+  suggestInboxReply: (conversationId: string): Promise<InboxAiReplySuggestion> =>
+    request<InboxAiReplySuggestion>("/inbox/" + encodeURIComponent(conversationId) + "/ai-reply-suggestion", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  markConversationRead: (conversationId: string) =>
+    request<{ success: boolean }>("/inbox/" + encodeURIComponent(conversationId) + "/read", {
+      method: "PATCH",
+    }),
+
+  queueMessage: (conversationId: string, payload: {
+    text: string;
+    kind: OutboundJobKind;
+    idempotencyKey: string;
+    actor?: "paulo" | "ai" | "system";
+    followUps?: import("../messaging/types").OutboundFollowUp[];
+    scheduledAt?: string;
+  }) =>
+    request<{ job: import("../messaging/types").OutboundJob; duplicate: boolean }>("/inbox/" + encodeURIComponent(conversationId) + "/messages", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getMessagingStatus: () =>
+    request<ChannelConnectionStatus[]>("/integrations/messaging/status"),
+
+  getPushNotificationsConfig: () =>
+    request<{ configured: boolean; vapidKey: string | null }>("/notifications/config"),
+
+  registerPushDevice: (token: string, userAgent: string) =>
+    request<{ success: boolean }>("/notifications/devices", {
+      method: "POST",
+      body: JSON.stringify({ token, userAgent }),
+    }),
+
+  unregisterPushDevice: (token: string) =>
+    request<{ success: boolean; removed: boolean }>("/notifications/devices/current", {
+      method: "DELETE",
+      body: JSON.stringify({ token }),
     }),
 
   // Downloads & Exports

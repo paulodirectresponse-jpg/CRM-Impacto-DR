@@ -43,6 +43,29 @@ export function stripUndefinedDeep<T>(val: T): T {
   return res;
 }
 
+function normalizeFacebookPageUrl(raw?: string): string | undefined {
+  if (!raw?.trim()) return undefined;
+  try {
+    const candidate = raw.trim();
+    const lowerCandidate = candidate.toLowerCase();
+    const parsed = new URL(
+      lowerCandidate.startsWith("http://") || lowerCandidate.startsWith("https://")
+        ? candidate
+        : "https://" + candidate
+    );
+    const host = parsed.hostname.toLowerCase();
+    const normalizedHost = host.startsWith("www.") ? host.slice(4) : host;
+    if (normalizedHost !== "facebook.com" && normalizedHost !== "m.facebook.com") return undefined;
+    let path = parsed.pathname.toLowerCase();
+    while (path.endsWith("/")) path = path.slice(0, -1);
+    if (!path) return undefined;
+    const profileId = path === "/profile.php" ? parsed.searchParams.get("id") : null;
+    return "https://www.facebook.com" + path + (profileId ? "?id=" + encodeURIComponent(profileId) : "");
+  } catch {
+    return undefined;
+  }
+}
+
 interface StoredApifyIntegration {
   token?: string;
   accountId?: string;
@@ -119,6 +142,8 @@ function getDefaultSettings(): AppSettings {
 
   return {
     aiEnabled: true,
+    aiAutoReplyEnabled: false,
+    aiReplyProvider: "gemini_api",
     geminiModel: "gpt-5.6-luna",
     authorizedEmails: envEmails.length > 0 ? envEmails : ["ferramentaas.1@gmail.com", "paulo.direct.response@gmail.com"],
     defaultDailyTarget: 0,
@@ -1148,6 +1173,10 @@ class StoreManager {
       source: "active" | "paid";
       instagramUrl?: string;
       instagramUsername?: string;
+      facebookUrl?: string;
+      websiteUrl?: string;
+      companyName?: string;
+      primaryChannel?: "instagram" | "facebook";
       temporaryLabel?: string;
       audienceId: string;
       manualClass?: OperationalClass;
@@ -1180,14 +1209,21 @@ class StoreManager {
 
     let normUrl = "";
     let normUsername = "";
+    const normalizedFacebookUrl = normalizeFacebookPageUrl(payload.facebookUrl);
+    if (payload.facebookUrl?.trim() && !normalizedFacebookUrl) {
+      return { error: "Link do Facebook inválido. Use a URL pública da página ou perfil.", code: "VALIDATION_ERROR" };
+    }
+    if (payload.primaryChannel && !["instagram", "facebook"].includes(payload.primaryChannel)) {
+      return { error: "Canal de primeiro contato inválido.", code: "VALIDATION_ERROR" };
+    }
 
     const rawInput = payload.instagramUrl || payload.instagramUsername;
     if (rawInput) {
       const norm = normalizeInstagramIdentity(rawInput);
       if (!norm.isValid) {
-        if (payload.source === "active") {
+        if (payload.source === "active" && payload.primaryChannel !== "facebook" && !normalizedFacebookUrl) {
           return {
-            error: "Link ou @username do Instagram inválido. Formato esperado: @perfil ou instagram.com/perfil",
+            error: "Link ou @username do Instagram inválido. Use um perfil válido ou escolha o Facebook como canal.",
             code: "VALIDATION_ERROR",
           };
         }
@@ -1197,11 +1233,14 @@ class StoreManager {
       }
     }
 
-    if (payload.source === "active" && !normUsername) {
-      return {
-        error: "Para prospecção ativa, é obrigatório informar um @username ou link de perfil do Instagram válido.",
-        code: "VALIDATION_ERROR",
-      };
+    if (payload.source === "active" && payload.primaryChannel === "instagram" && !normUsername) {
+      return { error: "Para iniciar pelo Instagram, informe um perfil válido do Instagram.", code: "VALIDATION_ERROR" };
+    }
+    if (payload.source === "active" && payload.primaryChannel === "facebook" && !normalizedFacebookUrl) {
+      return { error: "Para iniciar pelo Facebook, informe uma URL válida da página ou perfil.", code: "VALIDATION_ERROR" };
+    }
+    if (payload.source === "active" && !normUsername && !normalizedFacebookUrl && !payload.companyName?.trim() && !payload.temporaryLabel?.trim()) {
+      return { error: "Informe o Instagram, o Facebook ou ao menos o nome da empresa.", code: "VALIDATION_ERROR" };
     }
 
     if (payload.source === "paid" && !normUsername && (!payload.temporaryLabel || !payload.temporaryLabel.trim())) {
@@ -1222,6 +1261,17 @@ class StoreManager {
         };
       }
     }
+    if (normalizedFacebookUrl) {
+      const existing = this.db.leads.find((lead) => lead.facebookUrl === normalizedFacebookUrl);
+      if (existing && !payload.duplicateOverride) {
+        return {
+          conflict: true,
+          code: "DUPLICATE_LEAD",
+          error: "Já existe um lead cadastrado com esta página do Facebook.",
+          duplicateLead: existing,
+        };
+      }
+    }
 
     const now = getCurrentIso();
     const newId = `lead_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -1232,7 +1282,11 @@ class StoreManager {
       discoverySource: payload.discoverySource || "manual",
       instagramUrl: normUrl || undefined,
       instagramUsernameNormalized: normUsername || undefined,
-      temporaryLabel: payload.temporaryLabel?.trim() || undefined,
+      facebookUrl: normalizedFacebookUrl,
+      websiteUrl: payload.websiteUrl?.trim() || undefined,
+      companyName: payload.companyName?.trim() || undefined,
+      primaryChannel: payload.primaryChannel || (normalizedFacebookUrl && !normUsername ? "facebook" : normUsername ? "instagram" : undefined),
+      temporaryLabel: payload.temporaryLabel?.trim() || payload.companyName?.trim() || undefined,
       audienceId: payload.audienceId,
       manualClass: payload.manualClass || "PENDENTE",
       status: "novo",
@@ -1277,7 +1331,7 @@ class StoreManager {
         leadId: newId,
         type: "duplicate_override",
         title: "Override de duplicidade",
-        description: `Cadastro confirmado conscientemente apesar de @${normUsername} já existir.`,
+        description: "Cadastro confirmado conscientemente apesar de uma identidade duplicada já existir.",
         performedBy,
       });
     }
@@ -1287,7 +1341,7 @@ class StoreManager {
 
   public async updateLead(
     id: string,
-    patch: Partial<Lead> & { lossReasonId?: string; lossReasonOther?: string; lossReasonOtherText?: string; expectedVersion?: number },
+    patch: Partial<Lead> & { lossReasonId?: string; lossReasonOther?: string; lossReasonOtherText?: string; expectedVersion?: number; firstContactMessage?: string },
     performedBy = "Operador"
   ): Promise<{ lead?: Lead; error?: string; conflict?: boolean; currentLead?: Lead; code?: string }> {
     const index = this.db.leads.findIndex((l) => l.id === id);
@@ -1297,7 +1351,7 @@ class StoreManager {
 
     const current = this.db.leads[index];
     const requestedExpectedVersion = patch.expectedVersion ?? current.version;
-    const { expectedVersion: _expectedVersion, lossReasonOtherText: _lossReasonOtherText, ...persistablePatch } = patch;
+    const { expectedVersion: _expectedVersion, lossReasonOtherText: _lossReasonOtherText, firstContactMessage, ...persistablePatch } = patch;
     const pendingActivities: Array<Omit<Activity, "id" | "timestamp">> = [];
     let scriptToLockId: string | null = null;
 
@@ -1324,7 +1378,7 @@ class StoreManager {
       // When marking Contatado on active lead, require scriptVersionId
       if (targetStatus === "contatado" && current.source === "active") {
         const scriptIdToUse = patch.scriptVersionId || current.scriptVersionId;
-        if (!scriptIdToUse) {
+        if (!scriptIdToUse && performedBy !== "Worker de Mensageria") {
           return {
             error: "Ao marcar Contatado em prospecção ativa, é obrigatório selecionar a versão do script utilizada.",
             code: "VALIDATION_ERROR",
@@ -1375,9 +1429,9 @@ class StoreManager {
             audienceIdAtFirstContact: patch.audienceId || current.audienceId,
             audienceNameAtFirstContact: targetAudience?.name,
             scriptVersionIdAtFirstContact: scriptId,
-            scriptNameAtFirstContact: targetScript?.baseName,
+            scriptNameAtFirstContact: targetScript?.baseName || (firstContactMessage ? "Mensagem enviada pelo CRM" : undefined),
             scriptVersionAtFirstContact: targetScript?.version,
-            scriptContentAtFirstContact: targetScript?.content,
+            scriptContentAtFirstContact: firstContactMessage || targetScript?.content,
             sourceAtFirstContact: current.source,
             firstContactAt: now,
             performedBy,

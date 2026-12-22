@@ -4,6 +4,7 @@ import {
   Sparkles,
   Upload,
   Instagram,
+  Facebook,
   Tag,
   AlertTriangle,
   Check,
@@ -12,7 +13,7 @@ import {
   ExternalLink,
   ShieldCheck,
 } from "lucide-react";
-import { AcquisitionSource, OperationalClass, PrintAnalysisResult } from "../../types";
+import { AcquisitionSource, OperationalClass, PrintAnalysisResult, ProspectingChannel } from "../../types";
 import { useCrm } from "../../context/CrmContext";
 import { api } from "../../services/api";
 import { normalizeInstagramInput } from "../../utils/instagramUtils";
@@ -30,6 +31,10 @@ export const NewLeadModal: React.FC = () => {
 
   const [source, setSource] = useState<AcquisitionSource>("active");
   const [instagramUrl, setInstagramUrl] = useState("");
+  const [facebookUrl, setFacebookUrl] = useState("");
+  const [websiteUrl, setWebsiteUrl] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [primaryChannel, setPrimaryChannel] = useState<ProspectingChannel>("instagram");
   const [temporaryLabel, setTemporaryLabel] = useState("");
   const [audienceId, setAudienceId] = useState("");
   const [manualClass, setManualClass] = useState<OperationalClass>("PENDENTE");
@@ -166,19 +171,27 @@ export const NewLeadModal: React.FC = () => {
   const handleSave = async (overrideDuplicate = false) => {
     // Basic validation
     if (source === "active") {
-      if (!instagramUrl.trim()) {
+      if (primaryChannel === "instagram" && !instagramUrl.trim()) {
         addToast({
           type: "error",
-          title: "Campo obrigatório",
-          message: "O link do Instagram é obrigatório para prospecção ativa.",
+          title: "Canal obrigatório",
+          message: "Informe um perfil do Instagram ou selecione Facebook como canal de primeiro contato.",
         });
         return;
       }
-      if (!normResult?.isValid) {
+      if (primaryChannel === "instagram" && !normResult?.isValid) {
         addToast({
           type: "error",
           title: "Instagram inválido",
           message: "Insira uma URL válida do Instagram ou @username.",
+        });
+        return;
+      }
+      if (primaryChannel === "facebook" && !facebookUrl.trim()) {
+        addToast({
+          type: "error",
+          title: "Canal obrigatório",
+          message: "Informe o link público da página ou perfil do Facebook.",
         });
         return;
       }
@@ -208,7 +221,11 @@ export const NewLeadModal: React.FC = () => {
       const created = await api.createLead({
         source,
         instagramUrl: instagramUrl.trim() || undefined,
-        temporaryLabel: temporaryLabel.trim() || undefined,
+        facebookUrl: facebookUrl.trim() || undefined,
+        websiteUrl: websiteUrl.trim() || undefined,
+        companyName: companyName.trim() || undefined,
+        primaryChannel: source === "active" ? primaryChannel : undefined,
+        temporaryLabel: temporaryLabel.trim() || companyName.trim() || undefined,
         audienceId,
         manualClass,
         notes: notes.trim() || undefined,
@@ -248,6 +265,10 @@ export const NewLeadModal: React.FC = () => {
 
   const resetForm = () => {
     setInstagramUrl("");
+    setFacebookUrl("");
+    setWebsiteUrl("");
+    setCompanyName("");
+    setPrimaryChannel("instagram");
     setTemporaryLabel("");
     setAudienceId("");
     setManualClass("PENDENTE");
@@ -345,7 +366,8 @@ export const NewLeadModal: React.FC = () => {
                 }`}
               >
                 <Instagram className="w-4 h-4" />
-                <span>Prospecção Ativa (Instagram)</span>
+                <Facebook className="w-4 h-4" />
+                <span>Prospecção Ativa (Instagram / Facebook)</span>
               </button>
               <button
                 type="button"
@@ -367,14 +389,17 @@ export const NewLeadModal: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Link ou @ do Instagram {source === "active" && <span className="text-rose-500">*</span>}
+                Link ou @ do Instagram {source === "active" && primaryChannel === "instagram" && <span className="text-rose-500">*</span>}
               </label>
               <input
                 type="text"
                 id="input-instagram-url"
                 placeholder="https://instagram.com/perfil ou @perfil"
                 value={instagramUrl}
-                onChange={(e) => setInstagramUrl(e.target.value)}
+                onChange={(e) => {
+                  setInstagramUrl(e.target.value);
+                  if (e.target.value.trim() && !facebookUrl.trim()) setPrimaryChannel("instagram");
+                }}
                 className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-hidden"
               />
               {normResult?.isValid && (
@@ -419,6 +444,66 @@ export const NewLeadModal: React.FC = () => {
               </div>
             )}
           </div>
+
+          {source === "active" && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Link público do Facebook {primaryChannel === "facebook" && <span className="text-rose-500">*</span>}
+                  </label>
+                  <input
+                    type="url"
+                    id="input-facebook-url"
+                    placeholder="https://www.facebook.com/empresa"
+                    value={facebookUrl}
+                    onChange={(event) => {
+                      setFacebookUrl(event.target.value);
+                      if (event.target.value.trim() && !instagramUrl.trim()) setPrimaryChannel("facebook");
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Empresa / produto SaaS</label>
+                  <input
+                    type="text"
+                    id="input-company-name"
+                    placeholder="Nome da empresa"
+                    value={companyName}
+                    onChange={(event) => setCompanyName(event.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Site da empresa</label>
+                  <input
+                    type="url"
+                    id="input-company-website"
+                    placeholder="https://empresa.com"
+                    value={websiteUrl}
+                    onChange={(event) => setWebsiteUrl(event.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Canal do primeiro contato</label>
+                  <select
+                    id="select-primary-contact-channel"
+                    value={primaryChannel}
+                    onChange={(event) => setPrimaryChannel(event.target.value as ProspectingChannel)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="instagram">Instagram</option>
+                    <option value="facebook">Facebook</option>
+                  </select>
+                </div>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                O site e o nome ajudam na pesquisa e personalização. O canal escolhido define onde a primeira mensagem será colocada na fila.
+              </p>
+            </div>
+          )}
 
           {source === "paid" && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

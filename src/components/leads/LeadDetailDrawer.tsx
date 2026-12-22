@@ -47,6 +47,7 @@ export const LeadDetailDrawer: React.FC = () => {
     refreshAll,
     addToast,
     removeLeadFromState,
+    setActiveTab,
   } = useCrm();
 
   const [lead, setLead] = useState<Lead | null>(null);
@@ -194,6 +195,27 @@ export const LeadDetailDrawer: React.FC = () => {
           message: err.message || "Não foi possível alterar o status.",
         });
       }
+    }
+  };
+
+  const handleOpenConversation = async () => {
+    if (!lead) return;
+    const channel = lead.primaryChannel || (lead.facebookUrl && !lead.instagramUrl ? "facebook" : "instagram");
+    if (channel === "facebook" && !lead.facebookUrl) {
+      addToast({ type: "warning", title: "Facebook não identificado", message: "Adicione o link público da página antes de abrir a conversa." });
+      return;
+    }
+    if (channel === "instagram" && !lead.instagramUrl) {
+      addToast({ type: "warning", title: "Instagram não identificado", message: "Adicione o perfil do Instagram ou selecione Facebook como canal." });
+      return;
+    }
+    try {
+      await api.createConversation(lead.id, channel);
+      setIsDetailDrawerOpen(false);
+      setActiveTab("inbox");
+      addToast({ type: "success", title: "Conversa aberta", message: "O histórico ficará vinculado a este lead." });
+    } catch (err: any) {
+      addToast({ type: "error", title: "Não foi possível abrir", message: err.message || "Tente novamente." });
     }
   };
 
@@ -350,7 +372,7 @@ export const LeadDetailDrawer: React.FC = () => {
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-slate-900 leading-tight">
-                  {lead.instagramUsernameNormalized ? `@${lead.instagramUsernameNormalized}` : lead.temporaryLabel}
+                  {lead.companyName || (lead.instagramUsernameNormalized ? `@${lead.instagramUsernameNormalized}` : lead.temporaryLabel || lead.facebookUrl || lead.id)}
                 </h3>
                 {lead.instagramUrl && (
                   <a
@@ -362,6 +384,26 @@ export const LeadDetailDrawer: React.FC = () => {
                   >
                     <ExternalLink className="w-4 h-4" />
                   </a>
+                )}
+                {lead.facebookUrl && (
+                  <a href={lead.facebookUrl} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-blue-600 p-1" title="Abrir no Facebook">
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
+                {lead.websiteUrl && (
+                  <a href={lead.websiteUrl} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-indigo-600 p-1" title="Abrir site da empresa">
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
+                {(lead.instagramUrl || lead.facebookUrl) && (
+                  <button
+                    type="button"
+                    onClick={handleOpenConversation}
+                    className="ml-1 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                    title="Abrir conversa e escrever a primeira mensagem"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" /> Conversar
+                  </button>
                 )}
               </div>
               <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
@@ -1041,7 +1083,7 @@ export const LeadDetailDrawer: React.FC = () => {
             <span>
               Tem certeza que deseja mover o lead{" "}
               <strong className="text-slate-900 font-semibold">
-                {lead ? (lead.instagramUsernameNormalized ? `@${lead.instagramUsernameNormalized}` : lead.temporaryLabel || lead.id) : ""}
+                {lead ? (lead.companyName || (lead.instagramUsernameNormalized ? `@${lead.instagramUsernameNormalized}` : lead.temporaryLabel || lead.facebookUrl || lead.id)) : ""}
               </strong>{" "}
               para a lixeira? Você poderá restaurá-lo a qualquer momento em Configurações &gt; Lixeira.
             </span>

@@ -13,6 +13,8 @@ import {
   auth,
   googleProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   firebaseSignOut,
   onAuthStateChanged,
   FirebaseUser,
@@ -23,6 +25,7 @@ export type NavTab =
   | "leads"
   | "pipeline"
   | "agenda"
+  | "inbox"
   | "apify_import"
   | "paid_traffic"
   | "audiences"
@@ -69,6 +72,7 @@ interface CrmContextType {
   session: UserSession | null;
   metrics: DashboardMetrics | null;
   loading: boolean;
+  loginError: string | null;
   selectedLeadId: string | null;
   setSelectedLeadId: (id: string | null) => void;
   isNewLeadModalOpen: boolean;
@@ -96,6 +100,35 @@ interface CrmContextType {
 
 const CrmContext = createContext<CrmContextType | undefined>(undefined);
 
+function getLoginErrorMessage(error: unknown): string {
+  const authError = error as { code?: string; message?: string };
+  const code = authError?.code || "";
+  const message = authError?.message || "";
+
+  if (code === "auth/unauthorized-domain") {
+    return `O domínio ${window.location.hostname} ainda não foi autorizado no Firebase Authentication. Adicione esse domínio em Authentication → Settings → Authorized domains.`;
+  }
+  if (code === "auth/operation-not-allowed") {
+    return "O login com Google está desativado no Firebase Authentication. Ative Google em Authentication → Sign-in method.";
+  }
+  if (code === "auth/popup-closed-by-user") {
+    return "A janela de login foi fechada antes de concluir. Tente novamente e mantenha a janela aberta.";
+  }
+  if (code === "auth/network-request-failed") {
+    return "Não foi possível conectar ao Google. Confira sua conexão e tente novamente.";
+  }
+  if (code === "auth/invalid-api-key") {
+    return "A chave do Firebase configurada para este preview não é válida.";
+  }
+  if (/unexpected token|not valid json|invalid json/i.test(message)) {
+    return "O Google conectou, mas o servidor do CRM não respondeu corretamente. Tente novamente quando a API estiver disponível.";
+  }
+  if (/failed to fetch|networkerror|load failed/i.test(message)) {
+    return "O Google pode ter autenticado, mas a API do CRM não respondeu. Confira a conexão do servidor e tente novamente.";
+  }
+  return message || "Não foi possível concluir o login. Tente novamente.";
+}
+
 export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [leadViewMode, setLeadViewMode] = useState<LeadViewMode>("table");
@@ -108,6 +141,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [session, setSession] = useState<UserSession | null>(null);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [isFirebaseConnected, setIsFirebaseConnected] = useState<boolean>(true);
 
@@ -209,6 +243,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLoading(true);
     try {
       const sessData = await api.getSession();
+      setLoginError(null);
       setSession(sessData);
 
       if (!sessData.isAuthorized) {
@@ -233,6 +268,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSettings(settData);
       setMetrics(metData);
     } catch (err: any) {
+      setLoginError(getLoginErrorMessage(err));
       console.error("Error loading initial CRM data:", err);
       if (err.status === 403) {
         addToast({
@@ -258,35 +294,53 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const loginWithGoogle = useCallback(async () => {
+    setLoginError(null);
     try {
       setLoading(true);
-      const result = await signInWithPopup(auth, googleProvider);
-      const user = result.user;
-      if (user && user.email) {
-        setFirebaseUser(user);
-        const sessData = await api.getSession();
-        setSession(sessData);
-        if (sessData.isAuthorized) {
-          addToast({
-            type: "success",
-            title: "Login realizado com sucesso",
-            message: `Bem-vindo ao CRM de Prospecção, ${user.displayName || user.email}!`,
-          });
-          await refreshAll();
-        } else {
-          addToast({
-            type: "warning",
-            title: "Acesso Negado",
-            message: `O e-mail ${user.email} não possui autorização neste CRM.`,
-          });
+      let user: FirebaseUser;
+      try {
+        const result = await signInWithPopup(auth, googleProvider);
+        user = result.user;
+      } catch (error: any) {
+        if (error?.code === "auth/popup-blocked" || error?.code === "auth/operation-not-supported-in-this-environment") {
+          await signInWithRedirect(auth, googleProvider);
+          return;
         }
+        throw error;
       }
-    } catch (err: any) {
-      console.error("Google Auth error:", err);
+
+      if (!user.email) {
+        throw new Error("A conta Google selecionada não retornou um endereço de e-mail.");
+      }
+      setFirebaseUser(user);
+
+      const sessData = await api.getSession();
+      setSession(sessData);
+      if (sessData.isAuthorized) {
+        setLoginError(null);
+        addToast({
+          type: "success",
+          title: "Login realizado com sucesso",
+          message: `Bem-vindo ao CRM de Prospecção, ${user.displayName || user.email}!`,
+        });
+        await refreshAll();
+      } else {
+        const message = `O e-mail ${user.email} não possui autorização neste CRM.`;
+        setLoginError(message);
+        addToast({
+          type: "warning",
+          title: "Acesso Negado",
+          message,
+        });
+      }
+    } catch (error: any) {
+      const message = getLoginErrorMessage(error);
+      console.error("Google Auth error:", error);
+      setLoginError(message);
       addToast({
         type: "error",
-        title: "Falha na Autenticação Google",
-        message: err.message || "Não foi possível autenticar com o Google.",
+        title: "Falha no login",
+        message,
       });
     } finally {
       setLoading(false);
@@ -297,6 +351,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await firebaseSignOut(auth);
       setFirebaseUser(null);
+      setLoginError(null);
       setSession(null);
       setLeads([]);
       setAudiences([]);
@@ -314,27 +369,36 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [addToast]);
 
-  // Listen to Firebase Auth state changes
+  // Listen to Firebase Auth state changes and complete redirect-based sign-ins.
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user) {
+        setLoading(true);
         try {
           const sessData = await api.getSession();
           setSession(sessData);
           if (sessData.isAuthorized) {
+            setLoginError(null);
             await refreshAll();
           } else {
+            setLoginError(`O e-mail ${user.email || "da conta Google"} não possui autorização neste CRM.`);
             setLoading(false);
           }
-        } catch {
+        } catch (error) {
+          setLoginError(getLoginErrorMessage(error));
           setLoading(false);
         }
       } else {
         setSession(null);
         setLeads([]);
+        setLoginError(null);
         setLoading(false);
       }
+    });
+
+    void getRedirectResult(auth).catch((error) => {
+      setLoginError(getLoginErrorMessage(error));
     });
 
     api.getHealth()
@@ -385,6 +449,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         session,
         metrics,
         loading,
+        loginError,
         selectedLeadId,
         setSelectedLeadId,
         isNewLeadModalOpen,

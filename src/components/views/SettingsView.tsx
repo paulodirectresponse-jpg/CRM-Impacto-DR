@@ -25,11 +25,13 @@ import {
   DollarSign,
   RotateCcw,
   Inbox,
+  Bell,
 } from "lucide-react";
 import { useCrm } from "../../context/CrmContext";
 import { AcceptanceTestResult, DailyGoal, LossReason, TrashItems, Lead, Script, Audience, ImportConfig } from "../../types";
 import { api } from "../../services/api";
 import { formatSaoPauloDateTime } from "../../utils/dateUtils";
+import { subscribeToWebPush, getCurrentWebPushToken, deleteCurrentWebPushToken } from "../../services/pushNotifications";
 import { ConfirmDeleteModal } from "../common/ConfirmDeleteModal";
 
 type SettingsTab = "ai" | "paid_traffic" | "loss_reasons" | "team" | "data_tests" | "trash";
@@ -57,9 +59,85 @@ export const SettingsView: React.FC = () => {
 
   // AI Settings
   const [aiEnabled, setAiEnabled] = useState(settings?.aiEnabled ?? true);
+  const [aiAutoReplyEnabled, setAiAutoReplyEnabled] = useState(settings?.aiAutoReplyEnabled ?? false);
+  const [aiReplyProvider, setAiReplyProvider] = useState<"gemini_api" | "openai_api">(settings?.aiReplyProvider === "openai_api" ? "openai_api" : "gemini_api");
   const [geminiModel, setGeminiModel] = useState(settings?.geminiModel || "gpt-5.6-luna");
   const [minSample, setMinSample] = useState(settings?.minSampleForAiAnalysis || 5);
   const [isSavingAi, setIsSavingAi] = useState(false);
+
+  const [pushConfig, setPushConfig] = useState<{ configured: boolean; vapidKey: string | null } | null>(null);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushLoading, setPushLoading] = useState(true);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState("");
+
+  React.useEffect(() => {
+    let active = true;
+    api.getPushNotificationsConfig()
+      .then((configuration) => {
+        if (!active) return;
+        setPushConfig(configuration);
+        setPushEnabled(
+          window.localStorage.getItem("crm-push-notifications-enabled") === "1" &&
+          "Notification" in window &&
+          window.Notification.permission === "granted",
+        );
+      })
+      .catch((error: any) => {
+        if (active) setPushError(error?.message || "Não foi possível verificar as notificações.");
+      })
+      .finally(() => {
+        if (active) setPushLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const handleEnablePush = async () => {
+    setPushBusy(true);
+    setPushError("");
+    try {
+      if (!("Notification" in window)) throw new Error("Este navegador não oferece notificações web.");
+      const permission = window.Notification.permission === "granted"
+        ? "granted"
+        : await window.Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Permissão de notificação não concedida.");
+      const configuration = pushConfig || await api.getPushNotificationsConfig();
+      if (!configuration.configured || !configuration.vapidKey) {
+        throw new Error("A configuração Web Push do Firebase ainda não foi adicionada.");
+      }
+      const token = await subscribeToWebPush(configuration.vapidKey);
+      await api.registerPushDevice(token, navigator.userAgent);
+      window.localStorage.setItem("crm-push-notifications-enabled", "1");
+      setPushEnabled(true);
+      addToast({ type: "success", title: "Notificações ativadas neste dispositivo" });
+    } catch (error: any) {
+      const message = error?.message || "Não foi possível ativar as notificações.";
+      setPushError(message);
+      addToast({ type: "error", title: "Falha ao ativar notificações", message });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setPushBusy(true);
+    setPushError("");
+    try {
+      if (!pushConfig?.vapidKey) throw new Error("A chave Web Push não está disponível para remover este dispositivo.");
+      const token = await getCurrentWebPushToken(pushConfig.vapidKey);
+      if (token) await api.unregisterPushDevice(token);
+      await deleteCurrentWebPushToken();
+      window.localStorage.removeItem("crm-push-notifications-enabled");
+      setPushEnabled(false);
+      addToast({ type: "success", title: "Notificações desativadas neste dispositivo" });
+    } catch (error: any) {
+      const message = error?.message || "Não foi possível desativar as notificações.";
+      setPushError(message);
+      addToast({ type: "error", title: "Falha ao desativar notificações", message });
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   // Authorized Emails
   const [newEmail, setNewEmail] = useState("");
@@ -254,6 +332,7 @@ export const SettingsView: React.FC = () => {
       setAdSpendTotal(settings.adSpendTotal ?? 0);
       setAvgTicket(settings.averageContractValue ?? 0);
       setAiEnabled(settings.aiEnabled ?? true);
+      setAiAutoReplyEnabled(settings.aiAutoReplyEnabled ?? false);
       setGeminiModel(settings.geminiModel || "gpt-5.6-luna");
       setMinSample(settings.minSampleForAiAnalysis || 5);
       if (settings.authorizedEmails && settings.authorizedEmails.length > 0) {
@@ -293,6 +372,8 @@ export const SettingsView: React.FC = () => {
     try {
       await api.updateSettings({
         aiEnabled,
+        aiAutoReplyEnabled: aiEnabled && aiAutoReplyEnabled,
+        aiReplyProvider,
         geminiModel,
         minSampleForAiAnalysis: minSample,
       });
@@ -426,7 +507,7 @@ export const SettingsView: React.FC = () => {
     (trashData.importConfigs?.length || trashData.configs?.length || 0);
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode; badge?: string }[] = [
-    { id: "ai", label: "Inteligência Artificial (OpenAI)", icon: <Sparkles className="w-4 h-4" />, badge: aiEnabled ? "Ativa" : "Off" },
+    { id: "ai", label: "Inteligência Artificial", icon: <Sparkles className="w-4 h-4" />, badge: aiEnabled ? "Ativa" : "Off" },
     { id: "paid_traffic", label: "Tráfego Pago & ROI", icon: <TrendingUp className="w-4 h-4" /> },
     { id: "loss_reasons", label: "Motivos de Perda", icon: <Archive className="w-4 h-4" />, badge: `${(lossReasons || []).filter(r => r.isActive).length}` },
     { id: "team", label: "Equipe & Acessos", icon: <ShieldCheck className="w-4 h-4" />, badge: `${(authorizedEmails || []).length}` },
@@ -445,6 +526,39 @@ export const SettingsView: React.FC = () => {
           </p>
         </div>
       </div>
+
+      <section className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 shrink-0 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <Bell className="w-4 h-4" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-slate-900">Avisos de novas mensagens</h3>
+            <p className="text-xs text-slate-500 max-w-2xl">
+              Receba um aviso quando uma DM entrar pelo webhook, mesmo com esta aba fechada. O texto do cliente não aparece na notificação.
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {pushLoading
+                ? "Verificando configuração..."
+                : pushEnabled
+                  ? "Ativo neste navegador."
+                  : pushConfig?.configured
+                    ? "Cada navegador precisa ser ativado uma vez."
+                    : "Configuração do Firebase Web Push pendente para a etapa final."}
+            </p>
+            {pushError && <p className="text-[11px] text-rose-600">{pushError}</p>}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={pushEnabled ? handleDisablePush : handleEnablePush}
+          disabled={pushBusy || pushLoading || (!pushConfig?.configured && !pushEnabled)}
+          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        >
+          <Bell className="w-4 h-4" />
+          {pushBusy ? "Salvando..." : pushEnabled ? "Desativar neste dispositivo" : "Ativar neste dispositivo"}
+        </button>
+      </section>
 
       {/* Tabs Navigation */}
       <div className="flex items-center gap-1.5 p-1.5 bg-slate-200/60 rounded-xl max-w-full overflow-x-auto">
@@ -620,20 +734,65 @@ export const SettingsView: React.FC = () => {
             <div className="flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-indigo-600" />
               <div>
-                <h3 className="font-bold text-sm text-slate-900">Motor de Inteligência Artificial (OpenAI)</h3>
+                <h3 className="font-bold text-sm text-slate-900">Motor de Inteligência Artificial</h3>
                 <p className="text-xs text-slate-500">
-                  Qualificação automática de prints, criação de nichos, scripts persuasivos e diagnósticos
+                  Escolha o processamento das respostas da Inbox. Os demais recursos de IA continuam usando a configuração OpenAI existente.
                 </p>
               </div>
             </div>
 
             <button
-              onClick={() => setAiEnabled(!aiEnabled)}
+              onClick={() => {
+                const nextEnabled = !aiEnabled;
+                setAiEnabled(nextEnabled);
+                if (!nextEnabled) setAiAutoReplyEnabled(false);
+              }}
               className={`text-xs px-3.5 py-1.5 rounded-full font-bold transition-all cursor-pointer ${
                 aiEnabled ? "bg-emerald-600 text-white shadow-xs" : "bg-slate-200 text-slate-700"
               }`}
             >
               {aiEnabled ? "✓ IA Ativa" : "IA Desativada"}
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+            <label className="block font-semibold text-slate-800 mb-1">Processamento das respostas da Inbox</label>
+            <select
+              value={aiReplyProvider}
+              onChange={(e) => setAiReplyProvider(e.target.value as "gemini_api" | "openai_api")}
+              className="w-full max-w-xl border border-slate-300 rounded-lg px-3 py-2 bg-white text-xs focus:ring-2 focus:ring-indigo-500 outline-hidden font-medium"
+            >
+              <option value="gemini_api">Gemini API online (cota gratuita limitada)</option>
+              <option value="openai_api">OpenAI API online (custo conforme uso)</option>
+            </select>
+            {aiReplyProvider === "gemini_api" ? (
+              <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-amber-800">
+                Usa <code className="rounded bg-white px-1">GEMINI_API_KEY</code> e <code className="rounded bg-white px-1">GEMINI_MODEL</code> no servidor. A cota gratuita tem limites variáveis. No plano gratuito, a Google pode usar o conteúdo para melhorar produtos; a cobrança e os limites vêm do projeto de API. Google AI Pro não configura automaticamente a chave da API. A chave não é salva neste formulário.
+              </p>
+            ) : (
+              <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-amber-800">
+                Usa <code className="rounded bg-white px-1">OPENAI_API_KEY</code> no servidor e pode gerar cobrança. A chave não é salva neste formulário.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-bold text-amber-950">Responder automaticamente em casos simples</p>
+              <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-amber-900/80">
+                Quando ativado, respostas curtas de interesse podem entrar automaticamente na fila. Preço, negociação, prazo, pagamento, reclamação e pedido de prévia sem link ficam marcados para sua revisão. A IA processa no servidor; o worker de mensagens é necessário para enviar.
+              </p>
+              {!aiEnabled && <p className="mt-1 text-[11px] font-semibold text-rose-700">Ative a IA para habilitar esta opção.</p>}
+            </div>
+            <button
+              type="button"
+              onClick={() => setAiAutoReplyEnabled((enabled) => !enabled)}
+              disabled={!aiEnabled}
+              className={aiAutoReplyEnabled && aiEnabled
+                ? "shrink-0 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white"
+                : "shrink-0 rounded-full bg-slate-200 px-3.5 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-50"}
+            >
+              {aiAutoReplyEnabled && aiEnabled ? "Automático ativo" : "Automático desligado"}
             </button>
           </div>
 
