@@ -546,14 +546,76 @@ export function parseInboxAiReplySuggestion(raw: string): InboxAiReplySuggestion
 
 export async function generateInboxReplySuggestion(
   params: InboxAiReplyInput,
-  modelName = "gpt-5.6-luna"
+  provider: "gemini_api" | "openai_api" = "gemini_api",
 ): Promise<{ success: boolean; suggestion?: InboxAiReplySuggestion; error?: string }> {
+  const prompt = buildInboxAiReplyRequest(params);
+
   try {
+    if (provider === "gemini_api") {
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
+      if (!apiKey) {
+        return { success: false, error: "Configure GEMINI_API_KEY no servidor para usar a Gemini API." };
+      }
+
+      const modelName = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+      if (!/^[A-Za-z0-9._-]{1,100}$/.test(modelName)) {
+        return { success: false, error: "O modelo Gemini configurado é inválido." };
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30000);
+      try {
+        const response = await fetch(
+          "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelName) + ":generateContent",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: prompt.systemPrompt }] },
+              contents: [{ role: "user", parts: [{ text: prompt.userPrompt }] }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                temperature: 0.2,
+                maxOutputTokens: 512,
+              },
+            }),
+          },
+        );
+        const body = await response.json().catch(() => ({})) as any;
+        if (!response.ok) {
+          if (response.status === 429) {
+            return { success: false, error: "A cota da Gemini API foi atingida. Confira os limites e a cobrança do projeto no AI Studio." };
+          }
+          return { success: false, error: "Gemini API respondeu HTTP " + response.status + "." };
+        }
+        const parts = body?.candidates?.[0]?.content?.parts;
+        const content = Array.isArray(parts)
+          ? parts.map((part: any) => typeof part?.text === "string" ? part.text : "").join("")
+          : "";
+        if (!content.trim()) {
+          return { success: false, error: "Gemini API não retornou uma resposta utilizável." };
+        }
+        return { success: true, suggestion: parseInboxAiReplySuggestion(content) };
+      } catch (error: any) {
+        return {
+          success: false,
+          error: error?.name === "AbortError"
+            ? "A chamada à Gemini API excedeu 30 segundos."
+            : "Não foi possível conectar à Gemini API.",
+        };
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
     const openai = getOpenAIClient();
-    if (!openai) return { success: false, error: AI_UNAVAILABLE_MESSAGE };
-    const prompt = buildInboxAiReplyRequest(params);
+    if (!openai) return { success: false, error: "Configure OPENAI_API_KEY no servidor para usar a OpenAI API." };
     const response = await openai.chat.completions.create({
-      model: process.env.OPENAI_MODEL || modelName || "gpt-5.6-luna",
+      model: process.env.OPENAI_MODEL || "gpt-5.6-luna",
       messages: [
         { role: "system", content: prompt.systemPrompt },
         { role: "user", content: prompt.userPrompt },
