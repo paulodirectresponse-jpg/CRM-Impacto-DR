@@ -253,7 +253,7 @@ async function startServer() {
       })),
     };
 
-    if ((settings.aiReplyProvider || "ollama_local") === "ollama_local") {
+    if (settings.aiReplyProvider !== "openai_api") {
       const prompt = buildInboxAiReplyRequest(aiInput);
       await enqueueAiReplyTask({
         conversationId: conversation.id,
@@ -543,7 +543,7 @@ async function startServer() {
         })),
       };
 
-      if ((settings.aiReplyProvider || "ollama_local") === "ollama_local") {
+      if (settings.aiReplyProvider !== "openai_api") {
         const prompt = buildInboxAiReplyRequest(aiInput);
         const queued = await enqueueAiReplyTask({
           conversationId: conversation.id,
