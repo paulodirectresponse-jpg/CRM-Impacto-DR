@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
-import type { AiReplyTask, ClaimedOutboundJob, MessageChannel } from "../src/messaging/types";
+import type { ClaimedOutboundJob, MessageChannel } from "../src/messaging/types";
 import { DeliveryError, MetaBrowserAdapter } from "./metaBrowserAdapter";
 
 type WorkerState = {
@@ -22,9 +22,6 @@ const profileDir = path.resolve(
 );
 const minIntervalMs = Math.max(30000, Number(process.env.MESSAGING_MIN_INTERVAL_MS) || 60000);
 const dailyLimit = Math.max(1, Number(process.env.MESSAGING_DAILY_LIMIT) || 30);
-const localAiBaseUrl = (process.env.LOCAL_AI_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
-const localAiModel = process.env.LOCAL_AI_MODEL || "qwen3.5:4b";
-const localAiTimeoutMs = Math.max(30000, Number(process.env.LOCAL_AI_TIMEOUT_MS) || 180000);
 const statePath = path.join(profileDir, "worker-state.json");
 const channels: MessageChannel[] = ["instagram", "facebook"];
 
@@ -105,67 +102,6 @@ async function finishJob(
   });
 }
 
-async function processLocalAiTask(): Promise<boolean> {
-  const claimed = await callWorkerApi<{ jobs: AiReplyTask[] }>("/api/internal/ai/reply-tasks/claim", {
-    workerId,
-    limit: 1,
-  });
-  const task = claimed.jobs?.[0];
-  if (!task) return false;
-
-  console.log("Processando sugestão da Inbox localmente com " + localAiModel + " (" + task.id + ").");
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), localAiTimeoutMs);
-  try {
-    const response = await fetch(localAiBaseUrl + "/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: localAiModel,
-        messages: [
-          { role: "system", content: task.systemPrompt },
-          { role: "user", content: task.userPrompt },
-        ],
-        format: "json",
-        stream: false,
-        think: false,
-        options: { temperature: 0.2 },
-      }),
-    });
-    const body = await response.json().catch(() => ({})) as any;
-    if (!response.ok) {
-      throw new Error(typeof body?.error === "string" ? body.error.slice(0, 400) : "Ollama respondeu HTTP " + response.status);
-    }
-    const rawOutput = body?.message?.content;
-    if (typeof rawOutput !== "string" || !rawOutput.trim()) {
-      throw new Error("Ollama retornou uma resposta vazia.");
-    }
-    await callWorkerApi("/api/internal/ai/reply-tasks/" + encodeURIComponent(task.id) + "/finish", {
-      workerId,
-      rawOutput: rawOutput.slice(0, 10000),
-    });
-    console.log("Tarefa local de IA concluída (" + task.id + ").");
-  } catch (error: any) {
-    const message = error?.name === "AbortError"
-      ? "A chamada local ao Ollama excedeu o tempo limite."
-      : (error?.message || "Falha local de IA").slice(0, 500);
-    try {
-      await callWorkerApi("/api/internal/ai/reply-tasks/" + encodeURIComponent(task.id) + "/finish", {
-        workerId,
-        errorCode: error?.name === "AbortError" ? "LOCAL_AI_TIMEOUT" : "LOCAL_AI_UNAVAILABLE",
-        errorMessage: message,
-      });
-    } catch (finishError: any) {
-      console.error("Falha ao registrar erro da tarefa local de IA:", finishError.message);
-    }
-    console.error("Tarefa local de IA falhou (" + task.id + "): " + message);
-  } finally {
-    clearTimeout(timeout);
-  }
-  return true;
-}
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main(): Promise<void> {
@@ -205,13 +141,6 @@ async function main(): Promise<void> {
         console.error("Falha na manutenção de conversas:", error.message);
       }
       lastMaintenanceAt = Date.now();
-    }
-
-    try {
-      const processedAiTask = await processLocalAiTask();
-      if (processedAiTask) continue;
-    } catch (error: any) {
-      console.error("Falha ao consultar a fila local de IA:", error.message);
     }
 
     if (state.day !== saoPauloDay()) {
