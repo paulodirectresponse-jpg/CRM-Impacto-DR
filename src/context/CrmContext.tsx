@@ -120,6 +120,9 @@ function getLoginErrorMessage(error: unknown): string {
   if (code === "auth/invalid-api-key") {
     return "A chave do Firebase configurada para este preview não é válida.";
   }
+  if (/unexpected token|not valid json|invalid json/i.test(message)) {
+    return "O Google conectou, mas o servidor do CRM não respondeu corretamente. Tente novamente quando a API estiver disponível.";
+  }
   if (/failed to fetch|networkerror|load failed/i.test(message)) {
     return "O Google pode ter autenticado, mas a API do CRM não respondeu. Confira a conexão do servidor e tente novamente.";
   }
