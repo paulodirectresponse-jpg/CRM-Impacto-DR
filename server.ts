@@ -525,30 +525,62 @@ async function startServer() {
         return res.status(409).json({ error: "Esta conversa está pausada ou encerrada.", code: "CONVERSATION_NOT_ACTIVE" });
       }
       const messages = await listMessages(conversation.id, 60);
-      if (messages.length === 0 || messages[messages.length - 1].direction !== "inbound") {
+      const latest = messages[messages.length - 1];
+      if (!latest || latest.direction !== "inbound") {
         return res.status(409).json({ error: "A última mensagem da conversa não é uma mensagem recebida.", code: "NO_LATEST_INBOUND" });
       }
       const lead = store.getLeadById(conversation.leadId);
       if (!lead) return res.status(404).json({ error: "Lead desta conversa não foi encontrado.", code: "LEAD_NOT_FOUND" });
-
-      const result = await generateInboxReplySuggestion({
+      const aiInput = {
         lead: {
           companyName: lead.companyName || lead.temporaryLabel || undefined,
           websiteUrl: lead.websiteUrl,
           instagramUsernameNormalized: lead.instagramUsernameNormalized,
         },
-        messages: messages.slice(-30).map((message) => ({
+        messages: messages.slice(-12).map((message) => ({
           direction: message.direction,
-          text: message.text.slice(0, 5000),
+          text: message.text.slice(0, 2000),
         })),
-      }, process.env.OPENAI_MODEL || "gpt-5.6-luna");
+      };
 
+      if ((settings.aiReplyProvider || "ollama_local") === "ollama_local") {
+        const prompt = buildInboxAiReplyRequest(aiInput);
+        const queued = await enqueueAiReplyTask({
+          conversationId: conversation.id,
+          inboundMessageId: latest.id,
+          purpose: "manual_suggestion",
+          systemPrompt: prompt.systemPrompt,
+          userPrompt: prompt.userPrompt,
+          idempotencyKey: "manual-inbox-suggestion:" + conversation.id + ":" + latest.id + ":" + Date.now() + ":" + Math.random().toString(36).slice(2),
+        });
+        return res.status(202).json({ taskId: queued.task.id, status: queued.task.status });
+      }
+
+      const result = await generateInboxReplySuggestion(aiInput, process.env.OPENAI_MODEL || "gpt-5.6-luna");
       if (!result.success || !result.suggestion) {
         return res.status(503).json({ error: result.error || "Não foi possível sugerir uma resposta.", code: "AI_UNAVAILABLE" });
       }
-      res.json(result.suggestion);
+      return res.json(result.suggestion);
     } catch (err: any) {
-      res.status(500).json({ error: err.message || "Falha ao gerar sugestão de resposta.", code: "AI_REPLY_SUGGESTION_FAILED", requestId: req.requestId });
+      return res.status(500).json({ error: err.message || "Falha ao gerar sugestão de resposta.", code: "AI_REPLY_SUGGESTION_FAILED", requestId: req.requestId });
+    }
+  });
+
+  app.get("/api/inbox/:conversationId/ai-reply-tasks/:taskId", requireAuth, async (req, res) => {
+    try {
+      const task = await getAiReplyTask(req.params.taskId);
+      if (!task || task.conversationId !== req.params.conversationId || task.purpose !== "manual_suggestion") {
+        return res.status(404).json({ error: "Tarefa de resposta não encontrada.", code: "AI_TASK_NOT_FOUND" });
+      }
+      return res.json({
+        taskId: task.id,
+        status: task.status,
+        suggestion: task.status === "completed" ? task.suggestion : undefined,
+        error: task.status === "failed" ? (task.errorMessage || "A IA local não conseguiu gerar uma resposta.") : undefined,
+        errorCode: task.status === "failed" ? task.errorCode : undefined,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Falha ao consultar a tarefa de IA.", code: "AI_TASK_READ_FAILED", requestId: req.requestId });
     }
   });
 
