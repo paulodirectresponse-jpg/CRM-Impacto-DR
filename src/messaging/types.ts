@@ -1,26 +1,6 @@
 export type MessageChannel = "instagram" | "facebook";
 
-export type InboxAiProvider = "ollama_local" | "openai_api";
-export type AiReplyTaskPurpose = "manual_suggestion" | "automatic_reply";
-export type AiReplyTaskStatus = "pending" | "claimed" | "completed" | "failed";
-
-export interface AiReplyTask {
-  id: string;
-  conversationId: string;
-  inboundMessageId: string;
-  purpose: AiReplyTaskPurpose;
-  status: AiReplyTaskStatus;
-  systemPrompt: string;
-  userPrompt: string;
-  suggestion?: InboxAiReplySuggestion;
-  workerId?: string;
-  createdAt: string;
-  updatedAt: string;
-  claimedAt?: string;
-  finishedAt?: string;
-  errorCode?: string;
-  errorMessage?: string;
-}
+export type InboxAiProvider = "gemini_api" | "openai_api";
 
 export type ConversationStatus =
   | "open"
