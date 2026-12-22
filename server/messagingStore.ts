@@ -151,7 +151,25 @@ export async function enqueueAiReplyTask(input: {
       transaction.get(ref),
     ]);
     if (!conversationSnapshot.exists) throw new Error("Conversation not found.");
-    if (taskSnapshot.exists) return { task: asAiReplyTask(taskSnapshot.id, taskSnapshot.data() || {}), duplicate: true };
+    if (taskSnapshot.exists) {
+      const existing = asAiReplyTask(taskSnapshot.id, taskSnapshot.data() || {});
+      if (input.purpose === "manual_suggestion" && existing.status === "failed") {
+        const retried: AiReplyTask = {
+          ...existing,
+          status: "pending",
+          suggestion: undefined,
+          workerId: undefined,
+          claimedAt: undefined,
+          finishedAt: undefined,
+          errorCode: undefined,
+          errorMessage: undefined,
+          updatedAt: now,
+        };
+        transaction.set(ref, stripUndefinedDeep(retried));
+        return { task: retried, duplicate: false };
+      }
+      return { task: existing, duplicate: true };
+    }
 
     const task: AiReplyTask = {
       id,
