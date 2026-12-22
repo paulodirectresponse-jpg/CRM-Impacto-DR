@@ -762,6 +762,78 @@ async function startServer() {
     }
   });
 
+  // Local AI jobs are claimed by the desktop worker; model calls stay on that computer.
+  app.post("/api/internal/ai/reply-tasks/claim", requireMessagingWorker, async (req, res) => {
+    try {
+      const workerId = typeof req.body?.workerId === "string" ? req.body.workerId.trim() : "";
+      if (!workerId) return res.status(400).json({ error: "Identificador do worker obrigatório.", code: "VALIDATION_ERROR" });
+      const jobs = await claimPendingAiReplyTasks({ workerId, limit: Number(req.body?.limit) || 1 });
+      return res.json({ jobs });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Falha ao buscar tarefas locais de IA.", code: "AI_TASK_CLAIM_FAILED" });
+    }
+  });
+
+  app.post("/api/internal/ai/reply-tasks/:taskId/finish", requireMessagingWorker, async (req, res) => {
+    try {
+      const workerId = typeof req.body?.workerId === "string" ? req.body.workerId.trim() : "";
+      if (!workerId) return res.status(400).json({ error: "Identificador do worker obrigatório.", code: "VALIDATION_ERROR" });
+
+      let task;
+      if (typeof req.body?.rawOutput === "string" && req.body.rawOutput.trim()) {
+        try {
+          const suggestion = parseInboxAiReplySuggestion(req.body.rawOutput.slice(0, 10000));
+          task = await finishAiReplyTask({ taskId: req.params.taskId, workerId, suggestion });
+        } catch {
+          task = await finishAiReplyTask({
+            taskId: req.params.taskId,
+            workerId,
+            errorCode: "AI_OUTPUT_INVALID",
+            errorMessage: "O modelo local devolveu uma resposta fora do formato esperado.",
+          });
+        }
+      } else {
+        task = await finishAiReplyTask({
+          taskId: req.params.taskId,
+          workerId,
+          errorCode: typeof req.body?.errorCode === "string" ? req.body.errorCode.slice(0, 100) : "LOCAL_AI_FAILED",
+          errorMessage: typeof req.body?.errorMessage === "string" ? req.body.errorMessage.slice(0, 500) : "O processamento local falhou.",
+        });
+      }
+
+      let handled = false;
+      if (task.purpose === "automatic_reply") {
+        const conversation = await getConversation(task.conversationId);
+        const messages = conversation ? await listMessages(conversation.id, 60) : [];
+        const inbound = messages.find((message) => message.id === task.inboundMessageId && message.direction === "inbound");
+        if (conversation && inbound && task.status === "completed" && task.suggestion) {
+          handled = Boolean(await applyAiSuggestionToInbound(conversation, inbound, task.suggestion));
+        } else if (conversation && inbound && task.status === "failed") {
+          const firstHandling = await setConversationAiOutcome({
+            conversationId: conversation.id,
+            inboundMessageId: inbound.id,
+            action: "handoff",
+            reason: "A IA local falhou; revise e responda manualmente.",
+          });
+          if (firstHandling) {
+            await store.logActivity({
+              leadId: conversation.leadId,
+              type: "note_added",
+              title: "Resposta da IA local precisa de revisão",
+              description: task.errorMessage || "A IA local não conseguiu processar a resposta.",
+              performedBy: "IA de Atendimento",
+            });
+          }
+          handled = firstHandling;
+        }
+      }
+
+      return res.json({ taskId: task.id, status: task.status, handled });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message || "Falha ao concluir tarefa local de IA.", code: "AI_TASK_FINISH_FAILED" });
+    }
+  });
+
   // Worker-only endpoints. MESSAGING_WORKER_TOKEN belongs in the runtime secret store.
   app.post("/api/internal/messaging/maintenance", requireMessagingWorker, async (_req, res) => {
     try {
