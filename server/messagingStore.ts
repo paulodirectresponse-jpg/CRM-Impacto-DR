@@ -201,10 +201,14 @@ export async function claimPendingAiReplyTasks(input: {
   const staleBefore = new Date(new Date(now).getTime() - 15 * 60 * 1000).toISOString();
   const staleSnapshot = await aiReplyTasks.where("status", "==", "claimed").limit(100).get();
   for (const doc of staleSnapshot.docs) {
-    const task = asAiReplyTask(doc.id, doc.data());
-    if (task.claimedAt && task.claimedAt < staleBefore) {
-      await doc.ref.set({ status: "pending", workerId: null, claimedAt: null, updatedAt: now }, { merge: true });
-    }
+    await adminDb.runTransaction(async (transaction) => {
+      const currentSnapshot = await transaction.get(doc.ref);
+      if (!currentSnapshot.exists) return;
+      const current = asAiReplyTask(currentSnapshot.id, currentSnapshot.data() || {});
+      if (current.status === "claimed" && current.claimedAt && current.claimedAt < staleBefore) {
+        transaction.set(doc.ref, { status: "pending", workerId: null, claimedAt: null, updatedAt: now }, { merge: true });
+      }
+    });
   }
 
   const limit = Math.max(1, Math.min(input.limit || 1, 5));
